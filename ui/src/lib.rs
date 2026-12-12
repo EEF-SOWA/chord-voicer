@@ -1,9 +1,27 @@
 //! egui editor shared by the desktop/web app and the plugin. OWNER: ui agent.
-use chord_voicer_core::{History, Project};
+use std::collections::HashSet;
+
+use chord_voicer_core::{
+    History, Project,
+    generate::{Key, Style},
+    voicing::Voicing,
+};
+
+mod panels;
+mod roll;
 
 /// Requests the host (app or plugin) must carry out.
 #[derive(Clone, Debug, PartialEq)]
-pub enum Action { Play, Stop, ExportMidi, ImportMidi, Save, Open, /** notes changed; host should rebuild its schedule */ NotesChanged }
+pub enum Action {
+    Play,
+    Stop,
+    ExportMidi,
+    ImportMidi,
+    Save,
+    Open,
+    /** notes changed; host should rebuild its schedule */
+    NotesChanged,
+}
 
 pub struct Editor {
     pub project: Project,
@@ -11,10 +29,82 @@ pub struct Editor {
     /// Playhead tick set by the host each frame, None when stopped.
     pub playhead: Option<u32>,
     pub playing: bool,
+    sel: HashSet<u64>,
+    view: roll::View,
+    chart_buf: String,
+    chart_focused: bool,
+    chart_errors: Vec<String>,
+    bars: usize,
+    seed: u64,
+    /// Voicing options of the chord cell last clicked: slot index and options.
+    alts: Option<(usize, Vec<Voicing>)>,
+    /// Suggestions with the key, style and last chord they were made for.
+    sugg: Option<(Key, Style, Option<String>, Vec<String>)>,
 }
 
 impl Editor {
-    pub fn new(project: Project) -> Self { Self { project, history: History::default(), playhead: None, playing: false } }
+    pub fn new(project: Project) -> Self {
+        Self {
+            project,
+            history: History::default(),
+            playhead: None,
+            playing: false,
+            sel: HashSet::new(),
+            view: roll::View::default(),
+            chart_buf: String::new(),
+            chart_focused: false,
+            chart_errors: Vec::new(),
+            bars: 8,
+            seed: 1,
+            alts: None,
+            sugg: None,
+        }
+    }
+
     /// Draw the whole editor into ui and return host actions.
-    pub fn show(&mut self, ui: &mut egui::Ui) -> Vec<Action> { let _ = ui; todo!() }
+    pub fn show(&mut self, ui: &mut egui::Ui) -> Vec<Action> {
+        let mut out = Vec::new();
+        self.prune_selection();
+        self.edit_keys(ui, &mut out);
+        self.toolbar(ui, &mut out);
+        self.chart_rows(ui, &mut out);
+        self.chord_lane(ui, &mut out);
+        self.roll_tools(ui);
+        let roll_h = (ui.available_height() - roll::VEL_H - 70.0).max(120.0);
+        self.roll_area(ui, &mut out, roll_h);
+        self.velocity_lane(ui, &mut out);
+        self.status_bar(ui);
+        out
+    }
+
+    pub(crate) fn toggle_play(&mut self, out: &mut Vec<Action>) {
+        self.playing = !self.playing;
+        out.push(if self.playing {
+            Action::Play
+        } else {
+            Action::Stop
+        });
+    }
+
+    /// Undo or redo one step; the notes may change, so the host rebuilds its schedule.
+    pub(crate) fn history_step(&mut self, redo: bool, out: &mut Vec<Action>) {
+        let moved = if redo {
+            self.history.redo(&mut self.project)
+        } else {
+            self.history.undo(&mut self.project)
+        };
+        if moved {
+            self.chart_errors.clear();
+            out.push(Action::NotesChanged);
+        }
+    }
+
+    /// Drop selected ids whose notes no longer exist (after undo, revoice or chart edits).
+    fn prune_selection(&mut self) {
+        if self.sel.is_empty() {
+            return;
+        }
+        let ids: HashSet<u64> = self.project.notes.iter().map(|n| n.id).collect();
+        self.sel.retain(|id| ids.contains(id));
+    }
 }
