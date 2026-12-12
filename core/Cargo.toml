@@ -1,0 +1,10 @@
+[package]
+name = "chord_voicer_core"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+serde.workspace = true
+serde_json.workspace = true
+midly = "0.5"
