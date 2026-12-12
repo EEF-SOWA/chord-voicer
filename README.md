@@ -17,6 +17,13 @@ Type a chord chart with tensions and slash basses (`Dm9 | G7(b9) | Cmaj9/E`), ge
     cargo xtask bundle chord_voicer_plugin --release          # target/bundled/Chord Voicer.vst3
     pluginval --strictness-level 10 --validate "target/bundled/Chord Voicer.vst3"
 
+## Standalone app (macOS)
+
+    scripts/bundle_app.sh    # target/standalone/Chord Voicer.app + Chord-Voicer-<version>-macos.zip
+
+The bundle is ad-hoc signed, not notarized. On another Mac, right-click > Open the first time, or run
+`xattr -dr com.apple.quarantine "Chord Voicer.app"`. It is built for the host architecture only.
+
 ## Using it
 
 - Chart: bars separated by `|`; two symbols in one bar split it. Enter applies and revoices.
