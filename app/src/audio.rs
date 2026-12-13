@@ -7,9 +7,48 @@ use chord_voicer_core::{
     synth::Synth,
 };
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
+use rustysynth::{SoundFont, Synthesizer, SynthesizerSettings};
 
 /// Frames rendered per step; note events fire at the start of each step.
 const SUB_BLOCK: usize = 64;
+
+/// Sound source: the built-in preview synth or a loaded SoundFont.
+enum Voice {
+    Builtin(Synth),
+    Sf2(Box<Synthesizer>),
+}
+
+impl Voice {
+    fn note_on(&mut self, pitch: u8, velocity: u8) {
+        match self {
+            Voice::Builtin(s) => s.note_on(pitch, velocity),
+            Voice::Sf2(s) => s.note_on(0, pitch.into(), velocity.into()),
+        }
+    }
+    fn note_off(&mut self, pitch: u8) {
+        match self {
+            Voice::Builtin(s) => s.note_off(pitch),
+            Voice::Sf2(s) => s.note_off(0, pitch.into()),
+        }
+    }
+    fn all_off(&mut self) {
+        match self {
+            Voice::Builtin(s) => s.all_off(),
+            Voice::Sf2(s) => s.note_off_all(false),
+        }
+    }
+    /// Renders one stereo block into left/right (both cleared first).
+    fn render(&mut self, left: &mut [f32], right: &mut [f32]) {
+        left.fill(0.0);
+        match self {
+            Voice::Builtin(s) => {
+                s.render(left);
+                right.copy_from_slice(left);
+            }
+            Voice::Sf2(s) => s.render(left, right),
+        }
+    }
+}
 
 pub struct PlayerState {
     events: Vec<Event>,
@@ -18,8 +57,9 @@ pub struct PlayerState {
     tempo: f32,
     loop_end_tick: u32,
     sample_rate: f32,
-    synth: Synth,
-    scratch: [f32; SUB_BLOCK],
+    synth: Voice,
+    left: [f32; SUB_BLOCK],
+    right: [f32; SUB_BLOCK],
     /// Frames left of a chord preview; its notes are released at 0.
     audition_left: usize,
 }
@@ -57,11 +97,15 @@ impl PlayerState {
                 }
             }
             // Keeps rendering while stopped so released notes finish their tail.
-            let scratch = &mut self.scratch[..frames];
-            scratch.fill(0.0);
-            self.synth.render(scratch);
-            for (frame, sample) in block.chunks_mut(channels).zip(scratch.iter()) {
-                frame.fill(*sample);
+            let (left, right) = (&mut self.left[..frames], &mut self.right[..frames]);
+            self.synth.render(left, right);
+            for (i, frame) in block.chunks_mut(channels).enumerate() {
+                if channels == 1 {
+                    frame[0] = 0.5 * (left[i] + right[i]);
+                } else {
+                    frame.fill(left[i]);
+                    frame[1] = right[i];
+                }
             }
         }
     }
@@ -94,8 +138,9 @@ impl Player {
             tempo: 120.0,
             loop_end_tick: 0,
             sample_rate,
-            synth: Synth::new(sample_rate),
-            scratch: [0.0; SUB_BLOCK],
+            synth: Voice::Builtin(Synth::new(sample_rate)),
+            left: [0.0; SUB_BLOCK],
+            right: [0.0; SUB_BLOCK],
             audition_left: 0,
         }));
         let audio_state = Arc::clone(&state);
@@ -167,6 +212,54 @@ impl Player {
         // A note removed while sounding would otherwise hang.
         s.synth.all_off();
     }
+
+    /// Plays through this SoundFont (first preset unless one is chosen with set_preset); returns its preset names.
+    pub fn load_sf2(&self, bytes: &[u8]) -> Result<Vec<(i32, i32, String)>, String> {
+        let font = Arc::new(SoundFont::new(&mut &bytes[..]).map_err(|e| format!("{e:?}"))?);
+        let mut presets: Vec<(i32, i32, String)> = font
+            .get_presets()
+            .iter()
+            .map(|p| {
+                (
+                    p.get_bank_number(),
+                    p.get_patch_number(),
+                    p.get_name().to_string(),
+                )
+            })
+            .collect();
+        presets.sort();
+        // Built before locking: parsing and voice setup must not stall the audio thread.
+        let sample_rate = self.lock().sample_rate as i32;
+        let mut synth = Synthesizer::new(&font, &SynthesizerSettings::new(sample_rate))
+            .map_err(|e| format!("{e:?}"))?;
+        if let Some(&(bank, patch, _)) = presets.first() {
+            select(&mut synth, bank, patch);
+        }
+        // The old voice is dropped after unlocking so freeing its samples never blocks audio.
+        let old = std::mem::replace(&mut self.lock().synth, Voice::Sf2(Box::new(synth)));
+        drop(old);
+        Ok(presets)
+    }
+
+    pub fn set_preset(&self, bank: i32, patch: i32) {
+        let mut s = self.lock();
+        s.synth.all_off();
+        if let Voice::Sf2(synth) = &mut s.synth {
+            select(synth, bank, patch);
+        }
+    }
+
+    /// Back to the built-in synth.
+    pub fn use_builtin(&self) {
+        let mut s = self.lock();
+        s.synth = Voice::Builtin(Synth::new(s.sample_rate));
+    }
+}
+
+/// Bank select + program change on channel 0.
+fn select(synth: &mut Synthesizer, bank: i32, patch: i32) {
+    synth.process_midi_message(0, 0xB0, 0x00, bank);
+    synth.process_midi_message(0, 0xC0, patch, 0);
 }
 
 #[cfg(test)]
@@ -182,8 +275,9 @@ mod tests {
             tempo: 120.0,
             loop_end_tick: 480,
             sample_rate: 48_000.0,
-            synth: Synth::new(48_000.0),
-            scratch: [0.0; SUB_BLOCK],
+            synth: Voice::Builtin(Synth::new(48_000.0)),
+            left: [0.0; SUB_BLOCK],
+            right: [0.0; SUB_BLOCK],
             audition_left: 0,
         };
         // 120 BPM at 48 kHz is 0.02 ticks per frame.

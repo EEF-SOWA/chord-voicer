@@ -27,6 +27,10 @@ pub enum Action {
     ImportAudio,
     /// Download a song link and transcribe its chords into the chart.
     AnalyzeUrl(String),
+    /// Pick an .sf2 file for playback.
+    LoadSoundFont,
+    /// Play with sound index (0 = built-in synth, n = SoundFont preset n-1).
+    SetSound(usize),
 }
 
 pub struct Editor {
@@ -39,6 +43,10 @@ pub struct Editor {
     pub song_import: bool,
     /// Progress or error text of the last song analysis, set by the host.
     pub analysis_status: Option<String>,
+    /// Playback sounds offered by the host ("Built-in" first); None hides the sound picker.
+    pub sounds: Option<Vec<String>>,
+    /// Index into sounds of the current one.
+    pub sound: usize,
     url_buf: String,
     sel: HashSet<u64>,
     view: roll::View,
@@ -62,6 +70,8 @@ impl Editor {
             playing: false,
             song_import: false,
             analysis_status: None,
+            sounds: None,
+            sound: 0,
             url_buf: String::new(),
             sel: HashSet::new(),
             view: roll::View::default(),

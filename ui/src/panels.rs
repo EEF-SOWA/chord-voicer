@@ -120,6 +120,25 @@ impl Editor {
             if ui.button("Save").clicked() {
                 out.push(Action::Save);
             }
+
+            if let Some(sounds) = &self.sounds {
+                let mut chosen = None;
+                ComboBox::from_id_salt("sound")
+                    .selected_text(sounds.get(self.sound).map_or("Sound", String::as_str))
+                    .show_ui(ui, |ui| {
+                        for (i, name) in sounds.iter().enumerate() {
+                            if ui.selectable_label(self.sound == i, name).clicked() {
+                                chosen = Some(i);
+                            }
+                        }
+                    });
+                if let Some(i) = chosen {
+                    out.push(Action::SetSound(i));
+                }
+                if ui.button("Load SF2").clicked() {
+                    out.push(Action::LoadSoundFont);
+                }
+            }
         });
     }
 

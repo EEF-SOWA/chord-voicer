@@ -7,6 +7,16 @@ use crate::{audio::Player, files, song};
 const MIDI_LABEL: &str = "MIDI";
 const PROJECT_LABEL: &str = "Chord Voicer project";
 const AUDIO_LABEL: &str = "Audio";
+const SF2_LABEL: &str = "SoundFont";
+
+/// Last loaded SoundFont, reloaded at startup.
+#[cfg(not(target_arch = "wasm32"))]
+fn saved_sf2() -> Option<std::path::PathBuf> {
+    let home = std::env::var_os("HOME")?;
+    Some(
+        std::path::PathBuf::from(home).join("Library/Application Support/Chord Voicer/default.sf2"),
+    )
+}
 
 type Analysis = Result<(String, f32, &'static str), String>;
 
@@ -24,6 +34,8 @@ pub struct App {
     editor: Editor,
     /// None when there is no audio device; the editor still works without sound.
     player: Option<Player>,
+    /// Presets (bank, patch, name) of the loaded SoundFont; editor.sounds lists "Built-in" then these.
+    presets: Vec<(i32, i32, String)>,
     /// Song analysis running on a worker thread (desktop).
     #[cfg(not(target_arch = "wasm32"))]
     job: Option<std::sync::mpsc::Receiver<Analysis>>,
@@ -42,11 +54,44 @@ impl App {
         let app = Self {
             editor,
             player,
+            presets: Vec::new(),
             #[cfg(not(target_arch = "wasm32"))]
             job: None,
         };
+        let mut app = app;
         app.load_player();
+        app.editor.sounds = Some(vec!["Built-in".into()]);
+        #[cfg(not(target_arch = "wasm32"))]
+        if let Some(bytes) = saved_sf2().and_then(|p| std::fs::read(p).ok()) {
+            app.load_sf2(&bytes, false);
+        }
         app
+    }
+
+    fn load_sf2(&mut self, bytes: &[u8], remember: bool) {
+        #[cfg(target_arch = "wasm32")]
+        let _ = remember;
+        let Some(player) = &self.player else {
+            self.editor.analysis_status = Some("No audio device for SoundFont playback".into());
+            return;
+        };
+        match player.load_sf2(bytes) {
+            Ok(presets) => {
+                let mut sounds = vec!["Built-in".to_string()];
+                sounds.extend(presets.iter().map(|p| p.2.clone()));
+                self.editor.sounds = Some(sounds);
+                self.editor.sound = usize::from(!presets.is_empty());
+                self.presets = presets;
+                #[cfg(not(target_arch = "wasm32"))]
+                if remember && let Some(path) = saved_sf2() {
+                    let _ = path.parent().map(std::fs::create_dir_all);
+                    if let Err(err) = std::fs::write(&path, bytes) {
+                        eprintln!("remember soundfont: {err}");
+                    }
+                }
+            }
+            Err(err) => self.editor.analysis_status = Some(format!("SoundFont failed: {err}")),
+        }
     }
 
     fn load_player(&self) {
@@ -101,6 +146,20 @@ impl App {
                 }
             }
             Action::AnalyzeUrl(url) => self.analyze_url(url),
+            Action::LoadSoundFont => {
+                if let Some(bytes) = files::open(SF2_LABEL, &["sf2"]) {
+                    self.load_sf2(&bytes, true);
+                }
+            }
+            Action::SetSound(i) => {
+                if let Some(player) = &self.player {
+                    match i.checked_sub(1).and_then(|j| self.presets.get(j)) {
+                        Some(&(bank, patch, _)) => player.set_preset(bank, patch),
+                        None => player.use_builtin(),
+                    }
+                    self.editor.sound = i;
+                }
+            }
         }
     }
 
@@ -215,6 +274,8 @@ impl eframe::App for App {
                 self.import_midi_bytes(&bytes);
             } else if label == AUDIO_LABEL {
                 self.analyze_bytes(bytes);
+            } else if label == SF2_LABEL {
+                self.load_sf2(&bytes, false);
             } else {
                 self.open_project_bytes(&bytes);
             }
