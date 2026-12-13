@@ -3,19 +3,52 @@ use chord_voicer_transcribe as tr;
 
 pub const AUDIO_EXTS: &[&str] = &["wav", "mp3", "flac", "m4a", "aac", "mp4", "ogg"];
 
-/// Chart text and bpm of a whole song.
-pub fn analyze(bytes: &[u8], ext: Option<&str>) -> Result<(String, f32), String> {
+/// Chart text, bpm and the model used for a whole song.
+pub fn analyze(bytes: &[u8], ext: Option<&str>) -> Result<(String, f32, &'static str), String> {
     let (samples, sr) = tr::decode(bytes, ext)?;
     if samples.len() < sr as usize * 2 {
         return Err("audio is shorter than 2 seconds".into());
     }
     let (bpm, offset) = tr::estimate_beats(&samples, sr);
-    let segs = tr::analyze(&samples, sr);
+    let (segs, model) = segments(&samples, sr)?;
     let chart = tr::to_chart(&segs, bpm, offset);
     if chart.trim().is_empty() {
         return Err("no chords found".into());
     }
-    Ok((chart, bpm))
+    Ok((chart, bpm, model))
+}
+
+/// BTC model when its weights are installed, else the DSP analyzer.
+#[cfg(not(target_arch = "wasm32"))]
+fn segments(samples: &[f32], sr: u32) -> Result<(Vec<tr::Segment>, &'static str), String> {
+    match btc_weights() {
+        Some(w) => Ok((tr::analyze_btc(samples, sr, &w)?, "BTC")),
+        None => Ok((tr::analyze(samples, sr), "DSP")),
+    }
+}
+
+#[cfg(target_arch = "wasm32")]
+fn segments(samples: &[f32], sr: u32) -> Result<(Vec<tr::Segment>, &'static str), String> {
+    Ok((tr::analyze(samples, sr), "DSP"))
+}
+
+/// Weights from the app bundle's Resources, $CHORD_VOICER_BTC, or the dev build dir.
+#[cfg(not(target_arch = "wasm32"))]
+fn btc_weights() -> Option<Vec<u8>> {
+    const NAME: &str = "btc_large_voca.safetensors";
+    let exe = std::env::current_exe().ok();
+    let bundled = exe
+        .as_ref()
+        .and_then(|e| e.parent())
+        .map(|d| d.join("../Resources").join(NAME));
+    let dev = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../target/btc")
+        .join(NAME);
+    bundled
+        .into_iter()
+        .chain(std::env::var_os("CHORD_VOICER_BTC").map(Into::into))
+        .chain([dev])
+        .find_map(|p| std::fs::read(p).ok())
 }
 
 /// Audio bytes behind a link: direct audio files are fetched here, other pages (YouTube ...) go through yt-dlp.

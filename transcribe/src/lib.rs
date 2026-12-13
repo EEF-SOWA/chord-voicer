@@ -2,6 +2,10 @@
 //! Pure Rust with no threads or files in the library, so it also builds for wasm32.
 mod audio;
 mod beat;
+#[cfg(feature = "btc")]
+mod btc;
+#[cfg(all(feature = "btc", test))]
+mod btc_pickle;
 mod chroma;
 mod hmm;
 #[cfg(test)]
@@ -9,6 +13,8 @@ mod tests;
 
 pub use audio::decode;
 pub use beat::estimate_beats;
+#[cfg(feature = "btc")]
+pub use btc::analyze_btc;
 
 /// One chord, or "N" for no chord, between two times in seconds.
 #[derive(Clone, Debug, PartialEq)]

@@ -8,7 +8,7 @@ const MIDI_LABEL: &str = "MIDI";
 const PROJECT_LABEL: &str = "Chord Voicer project";
 const AUDIO_LABEL: &str = "Audio";
 
-type Analysis = Result<(String, f32), String>;
+type Analysis = Result<(String, f32, &'static str), String>;
 
 fn start_player() -> Option<Player> {
     match Player::new() {
@@ -146,10 +146,10 @@ impl App {
 
     fn finish_analysis(&mut self, result: Analysis) {
         match result {
-            Ok((chart, bpm)) => {
+            Ok((chart, bpm, model)) => {
                 self.editor.load_analysis(&chart, bpm.round());
                 self.editor.analysis_status = Some(format!(
-                    "{} bars at {:.0} BPM",
+                    "{} bars at {:.0} BPM ({model})",
                     self.editor.project.end_tick() / chord_voicer_core::project::BAR,
                     bpm
                 ));

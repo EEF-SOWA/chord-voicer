@@ -7,7 +7,7 @@ const SR: u32 = 44_100;
 const SECS: f32 = 2.0;
 
 /// Plays each chord for SECS with the core preview synth: root in octave 4, optional bass note an octave below.
-fn render(progression: &[&str], bass: bool) -> Vec<f32> {
+pub(crate) fn render(progression: &[&str], bass: bool) -> Vec<f32> {
     let mut synth = Synth::new(SR as f32);
     let mut out = Vec::new();
     for sym in progression {
@@ -41,6 +41,98 @@ fn accuracy(segs: &[Segment], prog: &[&str]) -> f32 {
         })
         .count();
     hits as f32 / probes as f32
+}
+
+pub(crate) struct AccuracyMetrics {
+    pub root: f32,
+    pub quality: f32,
+    pub missing: f32,
+}
+
+pub(crate) fn accuracy_metrics(
+    segs: &[Segment],
+    prog: &[&str],
+    seconds_per_chord: f32,
+) -> AccuracyMetrics {
+    let total = prog.len() as f32 * seconds_per_chord;
+    let mut root_seconds = 0.0;
+    let mut quality_seconds = 0.0;
+    let mut covered_seconds = 0.0;
+    for (i, expected) in prog.iter().enumerate() {
+        let start = i as f32 * seconds_per_chord;
+        let end = start + seconds_per_chord;
+        let (want_root, want_quality) = parse_test_chord(expected).expect("known reference chord");
+        let mut cursor = start;
+        for segment in segs {
+            let lo = segment.start.max(start).max(cursor);
+            let hi = segment.end.min(end);
+            if hi <= lo {
+                continue;
+            }
+            let duration = hi - lo;
+            covered_seconds += duration;
+            if let Some((root, quality)) = parse_test_chord(&segment.symbol) {
+                if root == want_root {
+                    root_seconds += duration;
+                }
+                if root == want_root && quality == want_quality {
+                    quality_seconds += duration;
+                }
+            }
+            cursor = hi;
+        }
+    }
+    AccuracyMetrics {
+        root: root_seconds / total,
+        quality: quality_seconds / total,
+        missing: (total - covered_seconds).max(0.0),
+    }
+}
+
+fn parse_test_chord(symbol: &str) -> Option<(u8, &'static str)> {
+    const ROOTS: [(&str, u8); 14] = [
+        ("C#", 1),
+        ("Db", 1),
+        ("Eb", 3),
+        ("F#", 6),
+        ("Gb", 6),
+        ("Ab", 8),
+        ("Bb", 10),
+        ("C", 0),
+        ("D", 2),
+        ("E", 4),
+        ("F", 5),
+        ("G", 7),
+        ("A", 9),
+        ("B", 11),
+    ];
+    let (root, suffix) = ROOTS
+        .iter()
+        .find_map(|(name, value)| symbol.strip_prefix(name).map(|s| (*value, s)))?;
+    let quality = match suffix {
+        "" => "maj",
+        "m" => "min",
+        "7" => "dom7",
+        "maj7" => "maj7",
+        "m7" => "min7",
+        "dim" | "dim7" => "dim",
+        "m7b5" => "hdim",
+        "aug" => "aug",
+        "sus2" | "sus4" => "sus",
+        _ => "other",
+    };
+    Some((root, quality))
+}
+
+#[test]
+fn accuracy_metrics_weight_roots_qualities_and_missing_spans() {
+    let segs = [seg(0.0, 1.0, "C")];
+    let metrics = accuracy_metrics(&segs, &["C", "G7"], 1.0);
+    assert_eq!(metrics.root, 0.5);
+    assert_eq!(metrics.quality, 0.5);
+    assert_eq!(metrics.missing, 1.0);
+    assert_eq!(parse_test_chord("Cm7b5"), Some((0, "hdim")));
+    assert_eq!(parse_test_chord("F#sus4"), Some((6, "sus")));
 }
 
 #[test]
