@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["core", "ui", "app", "plugin", "xtask"]
+members = ["core", "ui", "app", "plugin", "xtask", "transcribe"]
 
 [workspace.package]
 version = "0.1.0"

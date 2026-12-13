@@ -2,7 +2,7 @@
 use crate::{
     chord::{Chord, parse},
     generate::{Key, Style},
-    voicing::{Preset, Voicing, voice_progression},
+    voicing::{Preset, Voicing, alternatives, voice_progression},
 };
 use serde::{Deserialize, Serialize};
 
@@ -113,6 +113,22 @@ impl Project {
         }
         self.notes.retain(|n| n.chord != Some(slot));
         self.push_voicing(slot, v);
+    }
+    /// Change one slot's chord (e.g. to a slash inversion) and voice it smoothly against its neighbours.
+    pub fn set_slot_symbol(&mut self, slot: usize, symbol: &str) -> Result<(), String> {
+        let chord = parse(symbol).map_err(|e| e.0)?;
+        let Some(s) = self.chart.get_mut(slot) else {
+            return Err(format!("no chord slot {slot}"));
+        };
+        s.symbol = symbol.trim().to_string();
+        let prev = slot.checked_sub(1).and_then(|j| self.current_voicing(j));
+        let next = self.current_voicing(slot + 1);
+        let best = alternatives(&chord, self.preset, prev.as_ref(), next.as_ref(), 1);
+        match best.first() {
+            Some(v) => self.apply_voicing(slot, v),
+            None => self.notes.retain(|n| n.chord != Some(slot)),
+        }
+        Ok(())
     }
     /// Voicing currently in the notes of a slot, if any notes belong to it.
     pub fn current_voicing(&self, slot: usize) -> Option<Voicing> {
@@ -299,6 +315,16 @@ mod tests {
             ]
         );
         assert_eq!(layout(" | A |  "), vec![("A".to_string(), 0, BAR)]);
+    }
+
+    #[test]
+    fn set_slot_symbol_revoices_with_the_slash_bass() {
+        let mut p = Project::new();
+        p.set_slot_symbol(1, "G7(b9)/B").unwrap();
+        assert_eq!(p.chart[1].symbol, "G7(b9)/B");
+        assert_eq!(p.current_voicing(1).unwrap().bass % 12, 11);
+        assert!(p.set_slot_symbol(1, "Hmaj").is_err());
+        assert_eq!(p.chart[1].symbol, "G7(b9)/B");
     }
 
     #[test]

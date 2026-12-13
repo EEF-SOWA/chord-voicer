@@ -20,6 +20,8 @@ pub struct PlayerState {
     sample_rate: f32,
     synth: Synth,
     scratch: [f32; SUB_BLOCK],
+    /// Frames left of a chord preview; its notes are released at 0.
+    audition_left: usize,
 }
 
 impl PlayerState {
@@ -48,6 +50,11 @@ impl PlayerState {
             let frames = block.len() / channels;
             if self.playing {
                 self.advance(frames);
+            } else if self.audition_left > 0 {
+                self.audition_left = self.audition_left.saturating_sub(frames);
+                if self.audition_left == 0 {
+                    self.synth.all_off();
+                }
             }
             // Keeps rendering while stopped so released notes finish their tail.
             let scratch = &mut self.scratch[..frames];
@@ -89,6 +96,7 @@ impl Player {
             sample_rate,
             synth: Synth::new(sample_rate),
             scratch: [0.0; SUB_BLOCK],
+            audition_left: 0,
         }));
         let audio_state = Arc::clone(&state);
         let stream = device
@@ -130,6 +138,19 @@ impl Player {
         self.lock().playing
     }
 
+    /// Sounds a chord for about a second unless the sequence is playing.
+    pub fn audition(&self, pitches: &[u8]) {
+        let mut s = self.lock();
+        if s.playing {
+            return;
+        }
+        s.synth.all_off();
+        for &p in pitches {
+            s.synth.note_on(p, 90);
+        }
+        s.audition_left = (s.sample_rate * 1.2) as usize;
+    }
+
     pub fn playhead(&self) -> Option<u32> {
         let s = self.lock();
         s.playing.then_some(s.pos_ticks as u32)
@@ -163,6 +184,7 @@ mod tests {
             sample_rate: 48_000.0,
             synth: Synth::new(48_000.0),
             scratch: [0.0; SUB_BLOCK],
+            audition_left: 0,
         };
         // 120 BPM at 48 kHz is 0.02 ticks per frame.
         s.advance(12_000);

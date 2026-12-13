@@ -132,6 +132,30 @@ impl Editor {
             }
         }
 
+        if self.song_import {
+            ui.horizontal(|ui| {
+                ui.label("Song");
+                if ui.button("Analyze audio file").clicked() {
+                    out.push(Action::ImportAudio);
+                }
+                ui.add(
+                    TextEdit::singleline(&mut self.url_buf)
+                        .hint_text("or paste a link (YouTube, mp3 ...)")
+                        .desired_width(320.0),
+                );
+                let url = self.url_buf.trim();
+                if ui
+                    .add_enabled(!url.is_empty(), egui::Button::new("Analyze link"))
+                    .clicked()
+                {
+                    out.push(Action::AnalyzeUrl(url.to_string()));
+                }
+                if let Some(status) = &self.analysis_status {
+                    ui.label(RichText::new(status).color(Color32::GRAY));
+                }
+            });
+        }
+
         ui.horizontal(|ui| {
             ui.label("Chart");
             let r = ui.add(TextEdit::singleline(&mut self.chart_buf).desired_width(f32::INFINITY));
@@ -207,6 +231,12 @@ impl Editor {
         self.project.revoice_all();
         self.chart_buf = self.project.chart_text();
         out.push(Action::NotesChanged);
+    }
+
+    /// Replace chart and tempo with a transcribed song in one undo step; host rebuilds its schedule after.
+    pub fn load_analysis(&mut self, chart: &str, tempo: f32) {
+        self.commit_chart(chart, &mut Vec::new());
+        self.project.tempo = tempo;
     }
 
     pub(crate) fn status_bar(&self, ui: &mut Ui) {

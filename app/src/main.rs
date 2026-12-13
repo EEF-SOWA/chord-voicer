@@ -2,6 +2,7 @@ mod app;
 mod audio;
 #[cfg_attr(target_arch = "wasm32", path = "files_web.rs")]
 mod files;
+mod song;
 
 #[cfg(not(target_arch = "wasm32"))]
 fn main() -> eframe::Result {

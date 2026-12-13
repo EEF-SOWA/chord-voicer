@@ -112,6 +112,10 @@ const PARTS: &[(&str, Op)] = &[
     ("add9", Op::Set(NINE)),
     ("add11", Op::Set(&[(11, 5, Role::Tension)])),
     ("add2", Op::Set(&[(2, 2, Role::Tension)])),
+    ("add13", Op::Set(&[(13, 9, Role::Tension)])),
+    ("add4", Op::Set(&[(11, 5, Role::Tension)])),
+    // "add" before an altered tension ("add#11", "add b9") adds just that tone.
+    ("add", Op::Set(&[])),
     ("69", Op::Set(SIX_NINE)),
     ("6/9", Op::Set(SIX_NINE)),
     ("6", Op::Set(SIX)),
@@ -292,6 +296,14 @@ impl Chord {
     pub fn bass_pc(&self) -> u8 {
         self.bass.unwrap_or(self.root)
     }
+    /// Symbol without its slash bass ("Cmaj7/E" -> "Cmaj7").
+    pub fn base_symbol(&self) -> &str {
+        let s = self.symbol.trim();
+        match (self.bass, s.rfind('/')) {
+            (Some(_), Some(i)) => &s[..i],
+            _ => s,
+        }
+    }
 }
 
 #[cfg(test)]
@@ -310,6 +322,11 @@ mod tests {
         assert_eq!(spelled("C13#11"), ["C", "E", "G", "Bb", "D", "F#", "A"]);
         assert_eq!(spelled("C7#9b13"), ["C", "E", "G", "Bb", "D#", "Ab"]);
         assert_eq!(spelled("Bbmaj7#11/D"), ["Bb", "D", "F", "A", "E"]);
+        for s in ["Cmaj7add#11", "Cmaj7 add #11", "Cmaj7(#11)", "CM7#11"] {
+            assert_eq!(spelled(s), ["C", "E", "G", "B", "F#"], "{s}");
+        }
+        assert_eq!(spelled("Cadd13"), ["C", "E", "G", "A"]);
+        assert_eq!(spelled("G7addb9"), ["G", "B", "D", "F", "Ab"]);
         assert_eq!(spelled("F#m7b5"), ["F#", "A", "C", "E"]);
         assert_eq!(spelled("F#ø"), ["F#", "A", "C", "E"]);
         assert_eq!(spelled("Cadd9"), ["C", "E", "G", "D"]);

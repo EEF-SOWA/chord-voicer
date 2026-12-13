@@ -182,6 +182,12 @@ fn voicing_text(v: &Voicing, symbol: &str) -> String {
     format!("{} | {}", name(v.bass), upper.join(" "))
 }
 
+fn audition_pitches(v: &Voicing) -> Vec<u8> {
+    std::iter::once(v.bass)
+        .chain(v.upper.iter().copied())
+        .collect()
+}
+
 fn alternatives_for(project: &Project, i: usize) -> Vec<Voicing> {
     let Some(slot) = project.chart.get(i) else {
         return Vec::new();
@@ -195,7 +201,7 @@ fn alternatives_for(project: &Project, i: usize) -> Vec<Voicing> {
     } else {
         None
     };
-    voicing::alternatives(&chord, project.preset, prev.as_ref(), next.as_ref(), 4)
+    voicing::alternatives(&chord, project.preset, prev.as_ref(), next.as_ref(), 8)
 }
 
 fn paint_keys(p: &Painter, keys: Rect, geo: &Geo) {
@@ -291,6 +297,7 @@ impl Editor {
         let width = self.content_width(ui);
         let scroll_x = self.view.scroll.x;
         let mut chosen: Option<(usize, Voicing)> = None;
+        let mut new_symbol: Option<(usize, String)> = None;
         ScrollArea::horizontal()
             .id_salt("chords")
             .scroll_source(ScrollSource::NONE)
@@ -343,8 +350,54 @@ impl Editor {
                     if resp.clicked() {
                         let alts = alternatives_for(&self.project, i);
                         self.alts = Some((i, alts));
+                        if let Some(v) = self.project.current_voicing(i) {
+                            out.push(Action::Audition(audition_pitches(&v)));
+                        }
                     }
                     let _ = egui::Popup::from_toggle_button_response(&resp).show(|ui| {
+                        if let Ok(c) = chord::parse(&self.project.chart[i].symbol) {
+                            ui.label("Bass (inversion)");
+                            ui.horizontal(|ui| {
+                                for (t, name) in c.tones.iter().zip(c.note_names()) {
+                                    if t.degree > 7 {
+                                        continue;
+                                    }
+                                    let on = c.bass_pc() == (c.root + t.semitones) % 12;
+                                    if ui.selectable_label(on, &name).clicked() && !on {
+                                        let base = c.base_symbol();
+                                        new_symbol = Some((
+                                            i,
+                                            if t.degree == 1 {
+                                                base.to_string()
+                                            } else {
+                                                format!("{base}/{name}")
+                                            },
+                                        ));
+                                    }
+                                }
+                            });
+                        }
+                        if let Some(v) = self.project.current_voicing(i) {
+                            ui.horizontal(|ui| {
+                                ui.label("Upper");
+                                let down = v.invert(false);
+                                if ui
+                                    .add_enabled(down.is_some(), egui::Button::new("Invert down"))
+                                    .clicked()
+                                {
+                                    chosen = down.map(|d| (i, d));
+                                }
+                                let up = v.invert(true);
+                                if ui
+                                    .add_enabled(up.is_some(), egui::Button::new("Invert up"))
+                                    .clicked()
+                                {
+                                    chosen = up.map(|u| (i, u));
+                                }
+                            });
+                        }
+                        ui.separator();
+                        ui.label("Voicings");
                         if let Some((j, alts)) = &self.alts
                             && *j == i
                         {
@@ -365,6 +418,17 @@ impl Editor {
             self.history.push(&self.project);
             self.project.apply_voicing(i, &v);
             out.push(Action::NotesChanged);
+            out.push(Action::Audition(audition_pitches(&v)));
+        }
+        if let Some((i, symbol)) = new_symbol {
+            self.history.push(&self.project);
+            if self.project.set_slot_symbol(i, &symbol).is_ok() {
+                self.alts = Some((i, alternatives_for(&self.project, i)));
+                out.push(Action::NotesChanged);
+                if let Some(v) = self.project.current_voicing(i) {
+                    out.push(Action::Audition(audition_pitches(&v)));
+                }
+            }
         }
     }
 

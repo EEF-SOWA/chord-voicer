@@ -42,6 +42,26 @@ pub struct Voicing {
     pub upper: Vec<u8>,
 }
 
+impl Voicing {
+    /// Next inversion of the upper voices: lowest goes up an octave (up) or highest down (down).
+    /// None when that would leave the C3..C6 range.
+    pub fn invert(&self, up: bool) -> Option<Voicing> {
+        let mut upper = self.upper.clone();
+        if up {
+            let low = *upper.first()?;
+            (low + 12 <= 84).then(|| upper[0] = low + 12)?;
+        } else {
+            let last = upper.len().checked_sub(1)?;
+            (upper[last] >= 60).then(|| upper[last] -= 12)?;
+        }
+        upper.sort_unstable();
+        Some(Voicing {
+            bass: self.bass,
+            upper,
+        })
+    }
+}
+
 const BASS_LOW: u8 = 28;
 const BASS_HIGH: u8 = 43;
 const UPPER_LOW: i32 = 48;
@@ -391,6 +411,21 @@ mod tests {
                     .sum::<i32>()
             })
             .sum()
+    }
+
+    #[test]
+    fn invert_rotates_upper_voices() {
+        let v = Voicing {
+            bass: 36,
+            upper: vec![52, 55, 59, 66],
+        };
+        assert_eq!(v.invert(true).unwrap().upper, vec![55, 59, 64, 66]);
+        assert_eq!(v.invert(false).unwrap().upper, vec![52, 54, 55, 59]);
+        let low = Voicing {
+            bass: 36,
+            upper: vec![48, 50],
+        };
+        assert!(low.invert(false).is_none());
     }
 
     #[test]

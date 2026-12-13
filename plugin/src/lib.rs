@@ -379,7 +379,12 @@ impl NiceEguiApp for VoicerEditor {
                     }
                 }
                 // Transport belongs to the host; schedule sync happens below for every change.
-                Action::Play | Action::Stop | Action::NotesChanged => {}
+                Action::Play
+                | Action::Stop
+                | Action::NotesChanged
+                | Action::Audition(_)
+                | Action::ImportAudio
+                | Action::AnalyzeUrl(_) => {}
             }
         }
         if self.last.as_ref() != Some(&self.editor.project) {

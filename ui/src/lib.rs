@@ -21,6 +21,12 @@ pub enum Action {
     Open,
     /** notes changed; host should rebuild its schedule */
     NotesChanged,
+    /// Sound these MIDI pitches briefly (chord preview); ignored while playing.
+    Audition(Vec<u8>),
+    /// Pick an audio file and transcribe its chords into the chart.
+    ImportAudio,
+    /// Download a song link and transcribe its chords into the chart.
+    AnalyzeUrl(String),
 }
 
 pub struct Editor {
@@ -29,6 +35,11 @@ pub struct Editor {
     /// Playhead tick set by the host each frame, None when stopped.
     pub playhead: Option<u32>,
     pub playing: bool,
+    /// Host supports audio transcription; shows the Song row.
+    pub song_import: bool,
+    /// Progress or error text of the last song analysis, set by the host.
+    pub analysis_status: Option<String>,
+    url_buf: String,
     sel: HashSet<u64>,
     view: roll::View,
     chart_buf: String,
@@ -49,6 +60,9 @@ impl Editor {
             history: History::default(),
             playhead: None,
             playing: false,
+            song_import: false,
+            analysis_status: None,
+            url_buf: String::new(),
             sel: HashSet::new(),
             view: roll::View::default(),
             chart_buf: String::new(),

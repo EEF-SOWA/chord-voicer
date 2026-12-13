@@ -2,10 +2,13 @@
 use chord_voicer_core::{Project, midi};
 use chord_voicer_ui::{Action, Editor};
 
-use crate::{audio::Player, files};
+use crate::{audio::Player, files, song};
 
 const MIDI_LABEL: &str = "MIDI";
 const PROJECT_LABEL: &str = "Chord Voicer project";
+const AUDIO_LABEL: &str = "Audio";
+
+type Analysis = Result<(String, f32), String>;
 
 fn start_player() -> Option<Player> {
     match Player::new() {
@@ -21,6 +24,9 @@ pub struct App {
     editor: Editor,
     /// None when there is no audio device; the editor still works without sound.
     player: Option<Player>,
+    /// Song analysis running on a worker thread (desktop).
+    #[cfg(not(target_arch = "wasm32"))]
+    job: Option<std::sync::mpsc::Receiver<Analysis>>,
 }
 
 impl App {
@@ -31,9 +37,13 @@ impl App {
         } else {
             start_player()
         };
+        let mut editor = Editor::new(Project::new());
+        editor.song_import = true;
         let app = Self {
-            editor: Editor::new(Project::new()),
+            editor,
             player,
+            #[cfg(not(target_arch = "wasm32"))]
+            job: None,
         };
         app.load_player();
         app
@@ -62,6 +72,15 @@ impl App {
                 }
             }
             Action::NotesChanged => self.load_player(),
+            Action::Audition(pitches) => {
+                if self.player.is_none() && cfg!(target_arch = "wasm32") {
+                    self.player = start_player();
+                    self.load_player();
+                }
+                if let Some(player) = &self.player {
+                    player.audition(&pitches);
+                }
+            }
             Action::ExportMidi => {
                 files::save(
                     "chord-voicer.mid",
@@ -76,6 +95,67 @@ impl App {
                 files::save("chord-voicer.json", PROJECT_LABEL, "json", json.as_bytes());
             }
             Action::Open => self.open_project(),
+            Action::ImportAudio => {
+                if let Some(bytes) = files::open(AUDIO_LABEL, song::AUDIO_EXTS) {
+                    self.analyze_bytes(bytes);
+                }
+            }
+            Action::AnalyzeUrl(url) => self.analyze_url(url),
+        }
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    fn analyze_bytes(&mut self, bytes: Vec<u8>) {
+        self.spawn_job(move || song::analyze(&bytes, None));
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    fn analyze_url(&mut self, url: String) {
+        self.spawn_job(move || {
+            let (bytes, ext) = song::fetch(&url)?;
+            song::analyze(&bytes, ext.as_deref())
+        });
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    fn spawn_job(&mut self, work: impl FnOnce() -> Analysis + Send + 'static) {
+        if self.job.is_some() {
+            return;
+        }
+        let (tx, rx) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let _ = tx.send(work());
+        });
+        self.job = Some(rx);
+        self.editor.analysis_status = Some("Analyzing...".into());
+    }
+
+    // shortcut: the browser analyzes on the UI thread and freezes for a few seconds; move to a web worker if songs get long.
+    #[cfg(target_arch = "wasm32")]
+    fn analyze_bytes(&mut self, bytes: Vec<u8>) {
+        let result = song::analyze(&bytes, None);
+        self.finish_analysis(result);
+    }
+
+    #[cfg(target_arch = "wasm32")]
+    fn analyze_url(&mut self, _url: String) {
+        self.editor.analysis_status = Some(
+            "Links need the desktop app; download the audio and use Analyze audio file".into(),
+        );
+    }
+
+    fn finish_analysis(&mut self, result: Analysis) {
+        match result {
+            Ok((chart, bpm)) => {
+                self.editor.load_analysis(&chart, bpm.round());
+                self.editor.analysis_status = Some(format!(
+                    "{} bars at {:.0} BPM",
+                    self.editor.project.end_tick() / chord_voicer_core::project::BAR,
+                    bpm
+                ));
+                self.load_player();
+            }
+            Err(err) => self.editor.analysis_status = Some(format!("Analysis failed: {err}")),
         }
     }
 
@@ -133,8 +213,26 @@ impl eframe::App for App {
         if let Some((label, bytes)) = files::take_picked() {
             if label == MIDI_LABEL {
                 self.import_midi_bytes(&bytes);
+            } else if label == AUDIO_LABEL {
+                self.analyze_bytes(bytes);
             } else {
                 self.open_project_bytes(&bytes);
+            }
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        if let Some(rx) = &self.job {
+            match rx.try_recv() {
+                Ok(result) => {
+                    self.job = None;
+                    self.finish_analysis(result);
+                }
+                Err(std::sync::mpsc::TryRecvError::Empty) => ui
+                    .ctx()
+                    .request_repaint_after(std::time::Duration::from_millis(200)),
+                Err(std::sync::mpsc::TryRecvError::Disconnected) => {
+                    self.job = None;
+                    self.editor.analysis_status = Some("Analysis failed".into());
+                }
             }
         }
         if let Some(player) = &self.player {
