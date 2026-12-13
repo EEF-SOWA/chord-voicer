@@ -3,8 +3,20 @@ use chord_voicer_transcribe as tr;
 
 pub const AUDIO_EXTS: &[&str] = &["wav", "mp3", "flac", "m4a", "aac", "mp4", "ogg"];
 
-/// Chart text, bpm and the model used for a whole song.
-pub fn analyze(bytes: &[u8], ext: Option<&str>) -> Result<(String, f32, &'static str), String> {
+pub struct Analysis {
+    pub chart: String,
+    pub bpm: f32,
+    pub model: &'static str,
+    pub recording: Recording,
+}
+
+pub struct Recording {
+    pub samples: Vec<f32>,
+    pub rate: u32,
+    pub downbeat: f32,
+}
+
+pub fn analyze(bytes: &[u8], ext: Option<&str>) -> Result<Analysis, String> {
     let (samples, sr) = tr::decode(bytes, ext)?;
     if samples.len() < sr as usize * 2 {
         return Err("audio is shorter than 2 seconds".into());
@@ -15,7 +27,16 @@ pub fn analyze(bytes: &[u8], ext: Option<&str>) -> Result<(String, f32, &'static
     if chart.trim().is_empty() {
         return Err("no chords found".into());
     }
-    Ok((chart, bpm, model))
+    Ok(Analysis {
+        chart,
+        bpm,
+        model,
+        recording: Recording {
+            samples,
+            rate: sr,
+            downbeat: offset,
+        },
+    })
 }
 
 /// BTC model when its weights are installed, else the DSP analyzer.

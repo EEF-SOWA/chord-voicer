@@ -9,6 +9,8 @@ use chord_voicer_core::{
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 use rustysynth::{SoundFont, Synthesizer, SynthesizerSettings};
 
+use crate::song::Recording;
+
 /// Frames rendered per step; note events fire at the start of each step.
 const SUB_BLOCK: usize = 64;
 
@@ -52,6 +54,8 @@ impl Voice {
 
 pub struct PlayerState {
     events: Vec<Event>,
+    recording: Option<Recording>,
+    original_frame: Option<f64>,
     pos_ticks: f64,
     playing: bool,
     tempo: f32,
@@ -85,7 +89,44 @@ impl PlayerState {
         }
     }
 
+    fn fill_original(&mut self, data: &mut [f32], channels: usize, mut pos: f64) {
+        let recording = self
+            .recording
+            .as_ref()
+            .expect("original playback has a recording");
+        let step = f64::from(recording.rate) / f64::from(self.sample_rate);
+        for frame in data.chunks_exact_mut(channels) {
+            let index = pos as usize;
+            let sample = recording.samples.get(index).map_or(0.0, |&a| {
+                let b = recording.samples.get(index + 1).copied().unwrap_or(a);
+                a + (b - a) * pos.fract() as f32
+            });
+            frame.fill(sample.clamp(-1.0, 1.0));
+            pos += step;
+        }
+        if pos >= recording.samples.len() as f64 {
+            self.rewind();
+        } else {
+            self.original_frame = Some(pos);
+            self.pos_ticks +=
+                data.len() as f64 / channels as f64 * f64::from(self.tempo) * f64::from(PPQ)
+                    / (60.0 * f64::from(self.sample_rate));
+        }
+    }
+
+    fn rewind(&mut self) {
+        self.playing = false;
+        self.pos_ticks = 0.0;
+        self.original_frame = None;
+        self.audition_left = 0;
+        self.synth.all_off();
+    }
+
     fn fill(&mut self, data: &mut [f32], channels: usize) {
+        if let Some(pos) = self.original_frame {
+            self.fill_original(data, channels, pos);
+            return;
+        }
         for block in data.chunks_mut(channels * SUB_BLOCK) {
             let frames = block.len() / channels;
             if self.playing {
@@ -133,6 +174,8 @@ impl Player {
         let sample_rate = config.sample_rate as f32;
         let state = Arc::new(Mutex::new(PlayerState {
             events: Vec::new(),
+            recording: None,
+            original_frame: None,
             pos_ticks: 0.0,
             playing: false,
             tempo: 120.0,
@@ -167,16 +210,26 @@ impl Player {
         self.state.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    pub fn play(&self) {
-        self.lock().playing = true;
+    pub fn play(&self, original: bool) {
+        let mut s = self.lock();
+        s.rewind();
+        if original {
+            s.original_frame = s
+                .recording
+                .as_ref()
+                .map(|recording| f64::from(recording.downbeat) * f64::from(recording.rate));
+        }
+        s.playing = true;
+    }
+
+    pub fn set_recording(&self, recording: Option<Recording>) {
+        let old = std::mem::replace(&mut self.lock().recording, recording);
+        drop(old);
     }
 
     /// Stops and rewinds to the start.
     pub fn stop(&self) {
-        let mut s = self.lock();
-        s.playing = false;
-        s.pos_ticks = 0.0;
-        s.synth.all_off();
+        self.lock().rewind();
     }
 
     pub fn playing(&self) -> bool {
@@ -267,9 +320,44 @@ mod tests {
     use super::*;
 
     #[test]
+    fn original_audio_starts_at_downbeat_and_stops_at_eof() {
+        let mut s = state();
+        s.sample_rate = 8.0;
+        s.recording = Some(Recording {
+            samples: vec![0.0, 0.25, 0.5, 1.0],
+            rate: 4,
+            downbeat: 0.5,
+        });
+        let recording = s.recording.as_ref().unwrap();
+        s.original_frame = Some(f64::from(recording.downbeat) * f64::from(recording.rate));
+        let mut block = [0.0; 4];
+        s.fill(&mut block, 2);
+        assert_eq!(block, [0.5, 0.5, 0.75, 0.75]);
+        assert_eq!(s.pos_ticks, 240.0);
+
+        let mut tail = [0.0; 3];
+        s.fill(&mut tail, 1);
+        assert_eq!(tail, [1.0, 1.0, 0.0]);
+        assert!(!s.playing);
+        assert_eq!(s.pos_ticks, 0.0);
+        assert_eq!(s.original_frame, None);
+    }
+
+    #[test]
     fn playhead_wraps_to_start_at_loop_end() {
-        let mut s = PlayerState {
+        let mut s = state();
+        // 120 BPM at 48 kHz is 0.02 ticks per frame.
+        s.advance(12_000);
+        assert!((s.pos_ticks - 240.0).abs() < 1e-6);
+        s.advance(12_100);
+        assert_eq!(s.pos_ticks, 0.0);
+    }
+
+    fn state() -> PlayerState {
+        PlayerState {
             events: Vec::new(),
+            recording: None,
+            original_frame: None,
             pos_ticks: 0.0,
             playing: true,
             tempo: 120.0,
@@ -279,11 +367,6 @@ mod tests {
             left: [0.0; SUB_BLOCK],
             right: [0.0; SUB_BLOCK],
             audition_left: 0,
-        };
-        // 120 BPM at 48 kHz is 0.02 ticks per frame.
-        s.advance(12_000);
-        assert!((s.pos_ticks - 240.0).abs() < 1e-6);
-        s.advance(12_100);
-        assert_eq!(s.pos_ticks, 0.0);
+        }
     }
 }

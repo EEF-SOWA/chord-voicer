@@ -31,6 +31,8 @@ The bundle is ad-hoc signed, not notarized. On another Mac, right-click > Open t
 - Roll: click selects (Shift adds), drag empty space to box-select, drag a note to move, drag its right edge to resize, double-click to draw, Delete removes, arrows transpose (Shift = octave), Cmd+Z / Shift+Cmd+Z undo and redo, Space plays.
 - Velocity lane: drag a bar; the selected note wins when bars overlap.
 
+- Song: analyze a file, enable **Original audio**, then press **Play**. Playback starts at the estimated downbeat and runs once while the chart playhead advances. Turn the option off to loop the edited notes. Desktop also supports audio analyzed from a link.
+
 ## Ableton Live
 
 The plugin is an instrument with a silent stereo output because Live only routes MIDI out of instruments. Put Chord Voicer on a MIDI track, then on another MIDI track set MIDI From to that track (Post FX) and arm it to record or play a synth. The project loops over whole bars and follows the Live transport. Play and Stop buttons in the plugin window do nothing; Live's transport drives playback.

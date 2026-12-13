@@ -169,6 +169,12 @@ impl Editor {
                 {
                     out.push(Action::AnalyzeUrl(url.to_string()));
                 }
+                if let Some(original) = &mut self.play_original {
+                    ui.add_enabled(
+                        !self.playing,
+                        egui::Checkbox::new(original, "Original audio"),
+                    );
+                }
                 if let Some(status) = &self.analysis_status {
                     ui.label(RichText::new(status).color(Color32::GRAY));
                 }

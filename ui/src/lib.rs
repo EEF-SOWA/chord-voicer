@@ -41,6 +41,8 @@ pub struct Editor {
     pub playing: bool,
     /// Host supports audio transcription; shows the Song row.
     pub song_import: bool,
+    /// Original audio playback option, available after analysis.
+    pub play_original: Option<bool>,
     /// Progress or error text of the last song analysis, set by the host.
     pub analysis_status: Option<String>,
     /// Playback sounds offered by the host ("Built-in" first); None hides the sound picker.
@@ -69,6 +71,7 @@ impl Editor {
             playhead: None,
             playing: false,
             song_import: false,
+            play_original: None,
             analysis_status: None,
             sounds: None,
             sound: 0,

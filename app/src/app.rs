@@ -18,7 +18,7 @@ fn saved_sf2() -> Option<std::path::PathBuf> {
     )
 }
 
-type Analysis = Result<(String, f32, &'static str), String>;
+type Analysis = Result<song::Analysis, String>;
 
 fn start_player() -> Option<Player> {
     match Player::new() {
@@ -34,6 +34,7 @@ pub struct App {
     editor: Editor,
     /// None when there is no audio device; the editor still works without sound.
     player: Option<Player>,
+    recording: Option<song::Recording>,
     /// Presets (bank, patch, name) of the loaded SoundFont; editor.sounds lists "Built-in" then these.
     presets: Vec<(i32, i32, String)>,
     /// Song analysis running on a worker thread (desktop).
@@ -54,6 +55,7 @@ impl App {
         let app = Self {
             editor,
             player,
+            recording: None,
             presets: Vec::new(),
             #[cfg(not(target_arch = "wasm32"))]
             job: None,
@@ -108,7 +110,10 @@ impl App {
                     self.load_player();
                 }
                 if let Some(player) = &self.player {
-                    player.play();
+                    if let Some(recording) = self.recording.take() {
+                        player.set_recording(Some(recording));
+                    }
+                    player.play(self.editor.play_original == Some(true));
                 }
             }
             Action::Stop => {
@@ -205,8 +210,16 @@ impl App {
 
     fn finish_analysis(&mut self, result: Analysis) {
         match result {
-            Ok((chart, bpm, model)) => {
-                self.editor.load_analysis(&chart, bpm.round());
+            Ok(song::Analysis {
+                chart,
+                bpm,
+                model,
+                recording,
+            }) => {
+                self.clear_recording();
+                self.editor.load_analysis(&chart, bpm);
+                self.recording = Some(recording);
+                self.editor.play_original = Some(false);
                 self.editor.analysis_status = Some(format!(
                     "{} bars at {:.0} BPM ({model})",
                     self.editor.project.end_tick() / chord_voicer_core::project::BAR,
@@ -215,6 +228,15 @@ impl App {
                 self.load_player();
             }
             Err(err) => self.editor.analysis_status = Some(format!("Analysis failed: {err}")),
+        }
+    }
+
+    fn clear_recording(&mut self) {
+        self.recording = None;
+        self.editor.play_original = None;
+        if let Some(player) = &self.player {
+            player.stop();
+            player.set_recording(None);
         }
     }
 
@@ -232,6 +254,7 @@ impl App {
                 return;
             }
         };
+        self.clear_recording();
         self.editor.history.push(&self.editor.project);
         let project = &mut self.editor.project;
         for note in &mut notes {
@@ -257,6 +280,7 @@ impl App {
             .and_then(Project::from_json);
         match loaded {
             Ok(project) => {
+                self.clear_recording();
                 self.editor.history.push(&self.editor.project);
                 self.editor.project = project;
                 self.load_player();
@@ -303,7 +327,11 @@ impl eframe::App for App {
         for action in self.editor.show(ui) {
             self.handle(action);
         }
-        if self.player.as_ref().is_some_and(|player| player.playing()) {
+        if self
+            .player
+            .as_ref()
+            .is_some_and(|player| self.editor.playing || player.playing())
+        {
             ui.ctx().request_repaint();
         }
     }
