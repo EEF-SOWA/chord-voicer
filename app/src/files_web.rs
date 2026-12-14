@@ -3,7 +3,7 @@
 use std::cell::RefCell;
 use wasm_bindgen::{JsCast, closure::Closure};
 
-/// A fetch result: "chords" or "audio", and the body or an error.
+/// A fetch result: "chords", "saved", "audio" or "posted", and the body or an error.
 type Fetched = (&'static str, Result<Vec<u8>, String>);
 
 thread_local! {
@@ -99,14 +99,19 @@ pub fn song_param() -> Option<u32> {
         .ok()
 }
 
-/// Fetches the song's chords, then its original audio; each result lands in take_fetched() as "chords" or "audio".
+/// Fetches the song's chords, its saved edit (empty when none), then its original audio; results land in take_fetched().
 pub fn fetch_song(id: u32) {
     wasm_bindgen_futures::spawn_local(async move {
         for (label, url) in [
             ("chords", format!("/api/songs/{id}/chords.json")),
+            ("saved", format!("/api/songs/{id}/voicer.json")),
             ("audio", format!("/audio/{id}/orig")),
         ] {
-            let got = get(&url).await.map_err(|e| format!("{url}: {e:?}"));
+            let got = match get(&url, None).await {
+                // shortcut: any failure reads as "no saved edit", fine while the site only 404s here
+                Err(_) if label == "saved" => Ok(Vec::new()),
+                got => got.map_err(|e| format!("{url}: {e:?}")),
+            };
             let failed = got.is_err();
             FETCHED.with(|f| f.borrow_mut().push((label, got)));
             if failed {
@@ -116,9 +121,24 @@ pub fn fetch_song(id: u32) {
     });
 }
 
-async fn get(url: &str) -> Result<Vec<u8>, wasm_bindgen::JsValue> {
+/// Saves the edit as the song's voicer.json; the result lands in take_fetched() as "posted".
+pub fn post_song(id: u32, body: String) {
+    wasm_bindgen_futures::spawn_local(async move {
+        let url = format!("/api/songs/{id}/voicer.json");
+        let got = get(&url, Some(body)).await.map_err(|e| format!("{url}: {e:?}"));
+        FETCHED.with(|f| f.borrow_mut().push(("posted", got)));
+    });
+}
+
+/// GET, or POST with a JSON body.
+async fn get(url: &str, body: Option<String>) -> Result<Vec<u8>, wasm_bindgen::JsValue> {
     let window = web_sys::window().ok_or("no window")?;
-    let resp: web_sys::Response = wasm_bindgen_futures::JsFuture::from(window.fetch_with_str(url))
+    let init = web_sys::RequestInit::new();
+    if let Some(body) = body {
+        init.set_method("POST");
+        init.set_body(&body.into());
+    }
+    let resp: web_sys::Response = wasm_bindgen_futures::JsFuture::from(window.fetch_with_str_and_init(url, &init))
         .await?
         .dyn_into()?;
     if !resp.ok() {

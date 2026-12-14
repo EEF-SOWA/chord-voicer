@@ -50,6 +50,19 @@ pub fn gax_chords(json: &[u8]) -> Result<GaxChords, String> {
     })
 }
 
+/// The edit saved on eefsowa.xyz: {"bar1": f|null, "project": <Project>}.
+#[cfg(any(target_arch = "wasm32", test))]
+pub fn gax_save_body(project: &chord_voicer_core::project::Project, bar1: Option<f32>) -> String {
+    serde_json::json!({"bar1": bar1, "project": project}).to_string()
+}
+
+#[cfg(any(target_arch = "wasm32", test))]
+pub fn gax_saved(json: &[u8]) -> Result<(chord_voicer_core::project::Project, Option<f32>), String> {
+    let v: serde_json::Value = serde_json::from_slice(json).map_err(|e| e.to_string())?;
+    let project = serde_json::from_value(v["project"].clone()).map_err(|e| e.to_string())?;
+    Ok((project, v["bar1"].as_f64().map(|b| b as f32)))
+}
+
 /// BTC's root:quality label as a chart symbol; N and X (unknown) become N. Chart symbols ("Am7") pass through.
 #[cfg(any(target_arch = "wasm32", test))]
 fn btc_symbol(label: &str) -> String {
@@ -77,6 +90,12 @@ mod tests {
 
     #[test]
     fn reads_gax_chords() {
+        let mut project = chord_voicer_core::project::Project::new();
+        project.tempo = 101.0;
+        let (back, bar1) = gax_saved(gax_save_body(&project, Some(0.75)).as_bytes()).unwrap();
+        assert_eq!((back.to_json(), bar1), (project.to_json(), Some(0.75)));
+        assert!(gax_saved(br#"{"bar1": 1}"#).is_err());
+
         let json = br#"{"bpm": 96.0, "bar1": 0.5, "segments": [[0.0, 0.5, "N"], [0.5, 3.0, "A:min7"], [3.0, 5.5, "C#:hdim7"], [5.5, 8.0, "F"], [8.0, 9.0, "X"]]}"#;
         let song = gax_chords(json).unwrap();
         assert_eq!((song.bpm, song.bar1), (96.0, 0.5));

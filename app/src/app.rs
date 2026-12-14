@@ -43,9 +43,12 @@ pub struct App {
     /// Song analysis running on a worker thread (desktop).
     #[cfg(not(target_arch = "wasm32"))]
     job: Option<std::sync::mpsc::Receiver<Analysis>>,
-    /// A ?song=<id> load from eefsowa.xyz is still arriving (web).
+    /// A ?song=<id> load or save on eefsowa.xyz is still pending (web).
     #[cfg(target_arch = "wasm32")]
     song_loading: bool,
+    /// The eefsowa.xyz song this editor opened; Save stores the edit there (web).
+    #[cfg(target_arch = "wasm32")]
+    song_id: Option<u32>,
 }
 
 impl App {
@@ -68,6 +71,8 @@ impl App {
             job: None,
             #[cfg(target_arch = "wasm32")]
             song_loading: false,
+            #[cfg(target_arch = "wasm32")]
+            song_id: None,
         };
         let mut app = app;
         app.load_player();
@@ -79,6 +84,7 @@ impl App {
         #[cfg(target_arch = "wasm32")]
         if let Some(id) = files::song_param() {
             files::fetch_song(id);
+            app.song_id = Some(id);
             app.song_loading = true;
             app.editor.analysis_status = Some("Loading the song from eefsowa.xyz...".into());
         }
@@ -157,6 +163,13 @@ impl App {
             Action::ImportMidi => self.import_midi(),
             Action::Save => {
                 let json = self.editor.project.to_json();
+                #[cfg(target_arch = "wasm32")]
+                if let Some(id) = self.song_id {
+                    files::post_song(id, song::gax_save_body(&self.editor.project, self.editor.downbeat));
+                    self.song_loading = true;
+                    self.editor.analysis_status = Some("Saving to eefsowa.xyz...".into());
+                    return;
+                }
                 files::save("chord-voicer.json", PROJECT_LABEL, "json", json.as_bytes());
             }
             Action::Open => self.open_project(),
@@ -231,6 +244,18 @@ impl App {
         for (label, got) in files::take_fetched() {
             let result = got.and_then(|bytes| match label {
                 "chords" => song::gax_chords(&bytes).map(|c| self.load_song_chords(c)),
+                "saved" if bytes.is_empty() => Ok(()),
+                "saved" => song::gax_saved(&bytes).map(|(project, bar1)| {
+                    self.editor.project = project;
+                    self.editor.downbeat = bar1.or(self.editor.downbeat);
+                    self.set_song_status("eefsowa.xyz, saved edit, loading audio");
+                    self.load_player();
+                }),
+                "posted" => {
+                    self.song_loading = false;
+                    self.editor.analysis_status = Some("Saved to eefsowa.xyz".into());
+                    Ok(())
+                }
                 _ => {
                     self.song_loading = false;
                     let (samples, rate) = tr::decode(&bytes, Some("m4a"))?;
@@ -246,7 +271,7 @@ impl App {
             });
             if let Err(err) = result {
                 self.song_loading = false;
-                self.editor.analysis_status = Some(format!("Song load failed: {err}"));
+                self.editor.analysis_status = Some(format!("eefsowa.xyz {label} failed: {err}"));
             }
         }
         if self.song_loading {
