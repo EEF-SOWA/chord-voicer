@@ -26,7 +26,13 @@ fn main() {
     let bytes = std::fs::read(&path).expect("read audio");
     let ext = path.rsplit_once('.').map(|(_, e)| e.to_ascii_lowercase());
     let t = std::time::Instant::now();
-    let (x, sr) = chord_voicer_transcribe::decode(&bytes, ext.as_deref()).expect("decode");
+    // .f32 is raw mono little-endian at 22050 Hz, e.g. from ffmpeg -ac 1 -ar 22050 -f f32le.
+    let (x, sr) = if ext.as_deref() == Some("f32") {
+        let x = bytes.chunks_exact(4).map(|b| f32::from_le_bytes(b.try_into().unwrap())).collect();
+        (x, 22_050)
+    } else {
+        chord_voicer_transcribe::decode(&bytes, ext.as_deref()).expect("decode")
+    };
     let (bpm, offset) = chord_voicer_transcribe::estimate_beats(&x, sr);
     #[cfg(feature = "btc")]
     let segs = match weights.as_deref() {

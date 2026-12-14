@@ -18,5 +18,9 @@ btc = ["dep:candle-core", "dep:candle-nn", "dep:sha2"]
 name = "btc_convert"
 required-features = ["btc"]
 
+[[example]]
+name = "btc_features"
+required-features = ["btc"]
+
 [dev-dependencies]
 chord_voicer_core = { path = "../core" }

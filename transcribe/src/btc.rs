@@ -38,10 +38,7 @@ pub fn analyze_btc(samples: &[f32], sr: u32, weights: &[u8]) -> Result<Vec<Segme
         return Err("BTC checkpoint std contains zero".into());
     }
 
-    let mut features = Vec::new();
-    for chunk in x.chunks(CHUNK_SAMPLES) {
-        features.extend(cqt(chunk));
-    }
+    let mut features = features_at_rate(&x);
     for frame in &mut features {
         for i in 0..FEATURE {
             frame[i] = (frame[i] - mean[if mean.len() == 1 { 0 } else { i }])
@@ -66,6 +63,15 @@ pub fn analyze_btc(samples: &[f32], sr: u32, weights: &[u8]) -> Result<Vec<Segme
         });
     }
     Ok(segments)
+}
+
+/// BTC's input before normalization: log |CQT| frames of samples at sr, 10 s chunks computed apart as BTC does.
+pub fn btc_features(samples: &[f32], sr: u32) -> Vec<[f32; FEATURE]> {
+    features_at_rate(&audio::resample(samples, sr, RATE))
+}
+
+fn features_at_rate(x: &[f32]) -> Vec<[f32; FEATURE]> {
+    x.chunks(CHUNK_SAMPLES).flat_map(cqt).collect()
 }
 
 fn tensor_vector(tensors: &HashMap<String, Tensor>, name: &str) -> Result<Vec<f32>, String> {

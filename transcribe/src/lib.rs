@@ -14,7 +14,7 @@ mod tests;
 pub use audio::decode;
 pub use beat::estimate_beats;
 #[cfg(feature = "btc")]
-pub use btc::analyze_btc;
+pub use btc::{analyze_btc, btc_features};
 
 /// One chord, or "N" for no chord, between two times in seconds.
 #[derive(Clone, Debug, PartialEq)]
