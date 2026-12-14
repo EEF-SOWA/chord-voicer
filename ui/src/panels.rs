@@ -175,6 +175,32 @@ impl Editor {
                         egui::Checkbox::new(original, "Original audio"),
                     );
                 }
+                if let Some(downbeat) = &mut self.downbeat {
+                    ui.add(
+                        DragValue::new(downbeat)
+                            .range(0.0..=600.0)
+                            .speed(0.005)
+                            .fixed_decimals(3)
+                            .prefix("Bar 1 at ")
+                            .suffix(" s"),
+                    )
+                    .on_hover_text("Where bar 1 starts in the song; apply with Re-split chart");
+                    if ui
+                        .button("Tap")
+                        .on_hover_text("Tap along with the beat to set the BPM")
+                        .clicked()
+                    {
+                        let now = ui.input(|i| i.time);
+                        self.tap(now, out);
+                    }
+                    if ui
+                        .button("Re-split chart")
+                        .on_hover_text("Rebuild the chart from the analysis at this BPM and bar 1")
+                        .clicked()
+                    {
+                        out.push(Action::Resplit);
+                    }
+                }
                 if let Some(status) = &self.analysis_status {
                     ui.label(RichText::new(status).color(Color32::GRAY));
                 }
@@ -264,6 +290,24 @@ impl Editor {
         self.project.tempo = tempo;
     }
 
+    /// Sets the tempo from the taps of the current run; a pause over 2 s starts a new run.
+    fn tap(&mut self, now: f64, out: &mut Vec<Action>) {
+        if self.taps.last().is_some_and(|&t| now - t > 2.0) {
+            self.taps.clear();
+        }
+        self.taps.push(now);
+        if self.taps.len() > 8 {
+            self.taps.remove(0);
+        }
+        if let Some(bpm) = tap_bpm(&self.taps) {
+            if self.taps.len() == 2 {
+                self.history.push(&self.project);
+            }
+            self.project.tempo = bpm;
+            out.push(Action::NotesChanged);
+        }
+    }
+
     pub(crate) fn status_bar(&self, ui: &mut Ui) {
         let sel: Vec<&Note> = self
             .project
@@ -276,5 +320,28 @@ impl Editor {
             _ => String::new(),
         };
         ui.label(format!("Selected: {}{}", sel.len(), detail));
+    }
+}
+
+/// Average BPM of tap times in seconds, rounded to 0.1 and clamped to the tempo field's range.
+fn tap_bpm(taps: &[f64]) -> Option<f32> {
+    let (first, last) = (taps.first()?, taps.last()?);
+    if taps.len() < 2 || last <= first {
+        return None;
+    }
+    let bpm = 60.0 * (taps.len() - 1) as f64 / (last - first);
+    Some(((bpm * 10.0).round() / 10.0).clamp(20.0, 300.0) as f32)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::tap_bpm;
+
+    #[test]
+    fn tap_bpm_averages_intervals() {
+        assert_eq!(tap_bpm(&[1.0]), None);
+        assert_eq!(tap_bpm(&[0.0, 0.5, 1.0, 1.5]), Some(120.0));
+        assert_eq!(tap_bpm(&[0.0, 0.48, 1.02, 1.5]), Some(120.0));
+        assert_eq!(tap_bpm(&[0.0, 10.0]), Some(20.0));
     }
 }

@@ -7,6 +7,8 @@ pub struct Analysis {
     pub chart: String,
     pub bpm: f32,
     pub model: &'static str,
+    /// Raw chord segments, kept so the chart can be re-split at a corrected tempo and downbeat.
+    pub segments: Vec<tr::Segment>,
     pub recording: Recording,
 }
 
@@ -31,6 +33,7 @@ pub fn analyze(bytes: &[u8], ext: Option<&str>) -> Result<Analysis, String> {
         chart,
         bpm,
         model,
+        segments: segs,
         recording: Recording {
             samples,
             rate: sr,

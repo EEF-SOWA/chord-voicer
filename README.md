@@ -32,6 +32,7 @@ The bundle is ad-hoc signed, not notarized. On another Mac, right-click > Open t
 - Velocity lane: drag a bar; the selected note wins when bars overlap.
 
 - Song: analyze a file, enable **Original audio**, then press **Play**. Playback starts at the estimated downbeat and runs once, mixed with the chord notes, while the chart playhead follows the song. Turn the option off to loop the edited notes. Desktop also supports audio analyzed from a link.
+- Tempo fix: if the chart drifts from the song, set the BPM (drag it or press **Tap** along with the beat), set **Bar 1 at** to the second where bar 1 starts, then press **Re-split chart**. The chart is rebuilt from the analysis and Original audio starts at the new bar 1.
 
 ## Ableton Live
 

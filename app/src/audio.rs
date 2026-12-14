@@ -230,6 +230,13 @@ impl Player {
         drop(old);
     }
 
+    /// Moves bar 1 of the recording; takes effect on the next Play.
+    pub fn set_downbeat(&self, downbeat: f32) {
+        if let Some(recording) = &mut self.lock().recording {
+            recording.downbeat = downbeat;
+        }
+    }
+
     /// Stops and rewinds to the start.
     pub fn stop(&self) {
         self.lock().rewind();

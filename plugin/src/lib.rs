@@ -386,7 +386,8 @@ impl NiceEguiApp for VoicerEditor {
                 | Action::ImportAudio
                 | Action::AnalyzeUrl(_)
                 | Action::LoadSoundFont
-                | Action::SetSound(_) => {}
+                | Action::SetSound(_)
+                | Action::Resplit => {}
             }
         }
         if self.last.as_ref() != Some(&self.editor.project) {

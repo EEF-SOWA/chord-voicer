@@ -31,6 +31,8 @@ pub enum Action {
     LoadSoundFont,
     /// Play with sound index (0 = built-in synth, n = SoundFont preset n-1).
     SetSound(usize),
+    /// Re-split the analyzed song into the chart at the current tempo and Editor::downbeat.
+    Resplit,
 }
 
 pub struct Editor {
@@ -43,6 +45,8 @@ pub struct Editor {
     pub song_import: bool,
     /// Original audio playback option, available after analysis.
     pub play_original: Option<bool>,
+    /// Seconds into the analyzed song where bar 1 starts; None until a song is analyzed.
+    pub downbeat: Option<f32>,
     /// Progress or error text of the last song analysis, set by the host.
     pub analysis_status: Option<String>,
     /// Playback sounds offered by the host ("Built-in" first); None hides the sound picker.
@@ -50,6 +54,8 @@ pub struct Editor {
     /// Index into sounds of the current one.
     pub sound: usize,
     url_buf: String,
+    /// Recent Tap button times in seconds.
+    taps: Vec<f64>,
     sel: HashSet<u64>,
     view: roll::View,
     chart_buf: String,
@@ -72,10 +78,12 @@ impl Editor {
             playing: false,
             song_import: false,
             play_original: None,
+            downbeat: None,
             analysis_status: None,
             sounds: None,
             sound: 0,
             url_buf: String::new(),
+            taps: Vec::new(),
             sel: HashSet::new(),
             view: roll::View::default(),
             chart_buf: String::new(),

@@ -1,5 +1,6 @@
 //! Desktop app shell: hosts the editor, runs its actions and keeps the audio player in sync.
 use chord_voicer_core::{Project, midi};
+use chord_voicer_transcribe as tr;
 use chord_voicer_ui::{Action, Editor};
 
 use crate::{audio::Player, files, song};
@@ -35,6 +36,8 @@ pub struct App {
     /// None when there is no audio device; the editor still works without sound.
     player: Option<Player>,
     recording: Option<song::Recording>,
+    /// Chord segments of the analyzed song, for Re-split chart.
+    segments: Vec<tr::Segment>,
     /// Presets (bank, patch, name) of the loaded SoundFont; editor.sounds lists "Built-in" then these.
     presets: Vec<(i32, i32, String)>,
     /// Song analysis running on a worker thread (desktop).
@@ -56,6 +59,7 @@ impl App {
             editor,
             player,
             recording: None,
+            segments: Vec::new(),
             presets: Vec::new(),
             #[cfg(not(target_arch = "wasm32"))]
             job: None,
@@ -165,7 +169,38 @@ impl App {
                     self.editor.sound = i;
                 }
             }
+            Action::Resplit => self.resplit(),
         }
+    }
+
+    /// Rebuilds the chart from the analysis at the current tempo and downbeat and moves the original audio to match.
+    fn resplit(&mut self) {
+        let Some(downbeat) = self.editor.downbeat else {
+            return;
+        };
+        let bpm = self.editor.project.tempo;
+        let chart = tr::to_chart(&self.segments, bpm, downbeat);
+        if chart.trim().is_empty() {
+            self.editor.analysis_status = Some("Bar 1 is after the end of the song".into());
+            return;
+        }
+        self.editor.load_analysis(&chart, bpm);
+        if let Some(recording) = &mut self.recording {
+            recording.downbeat = downbeat;
+        }
+        if let Some(player) = &self.player {
+            player.set_downbeat(downbeat);
+        }
+        self.set_song_status("re-split");
+        self.load_player();
+    }
+
+    fn set_song_status(&mut self, detail: &str) {
+        self.editor.analysis_status = Some(format!(
+            "{} bars at {:.1} BPM ({detail})",
+            self.editor.project.end_tick() / chord_voicer_core::project::BAR,
+            self.editor.project.tempo
+        ));
     }
 
     #[cfg(not(target_arch = "wasm32"))]
@@ -214,17 +249,16 @@ impl App {
                 chart,
                 bpm,
                 model,
+                segments,
                 recording,
             }) => {
                 self.clear_recording();
                 self.editor.load_analysis(&chart, bpm);
+                self.editor.downbeat = Some(recording.downbeat);
                 self.recording = Some(recording);
+                self.segments = segments;
                 self.editor.play_original = Some(false);
-                self.editor.analysis_status = Some(format!(
-                    "{} bars at {:.0} BPM ({model})",
-                    self.editor.project.end_tick() / chord_voicer_core::project::BAR,
-                    bpm
-                ));
+                self.set_song_status(model);
                 self.load_player();
             }
             Err(err) => self.editor.analysis_status = Some(format!("Analysis failed: {err}")),
@@ -233,6 +267,8 @@ impl App {
 
     fn clear_recording(&mut self) {
         self.recording = None;
+        self.segments.clear();
+        self.editor.downbeat = None;
         self.editor.play_original = None;
         if let Some(player) = &self.player {
             player.stop();
