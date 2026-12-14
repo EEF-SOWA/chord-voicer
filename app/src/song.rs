@@ -50,7 +50,7 @@ pub fn gax_chords(json: &[u8]) -> Result<GaxChords, String> {
     })
 }
 
-/// BTC's root:quality label as a chart symbol; N and X (unknown) become N.
+/// BTC's root:quality label as a chart symbol; N and X (unknown) become N. Chart symbols ("Am7") pass through.
 #[cfg(any(target_arch = "wasm32", test))]
 fn btc_symbol(label: &str) -> String {
     let (root, quality) = label.split_once(':').unwrap_or((label, "maj"));
@@ -82,6 +82,7 @@ mod tests {
         assert_eq!((song.bpm, song.bar1), (96.0, 0.5));
         let symbols: Vec<&str> = song.segments.iter().map(|s| s.symbol.as_str()).collect();
         assert_eq!(symbols, ["N", "Am7", "C#m7b5", "F", "N"]);
+        assert_eq!((btc_symbol("Dbm7b5"), btc_symbol("Am7"), btc_symbol("N")), ("Dbm7b5".into(), "Am7".into(), "N".into()));
         for q in ["maj", "min", "dim", "aug", "min6", "maj6", "min7", "minmaj7", "maj7", "7", "dim7", "hdim7", "sus2", "sus4"] {
             let s = btc_symbol(&format!("Bb:{q}"));
             assert!(chord_voicer_core::parse(&s).is_ok(), "{q} -> {s}");

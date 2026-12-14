@@ -74,6 +74,20 @@ fn features_at_rate(x: &[f32]) -> Vec<[f32; FEATURE]> {
     x.chunks(CHUNK_SAMPLES).flat_map(cqt).collect()
 }
 
+/// Writes BTC's legacy PyTorch checkpoint (btc_model_large_voca.pt) to out as the safetensors file analyze_btc reads.
+pub fn convert_btc_checkpoint(pt: &[u8], out: &std::path::Path) -> Result<usize, String> {
+    let mut tensors = HashMap::new();
+    for (name, t) in crate::btc_pickle::load_legacy(pt)? {
+        let tensor = Tensor::from_vec(t.values, t.shape, &Device::Cpu).map_err(|e| e.to_string())?;
+        tensors.insert(name, tensor);
+    }
+    if !tensors.contains_key("mean") || !tensors.contains_key("std") {
+        return Err("checkpoint must contain mean and std tensors".into());
+    }
+    candle_core::safetensors::save(&tensors, out).map_err(|e| e.to_string())?;
+    Ok(tensors.len())
+}
+
 fn tensor_vector(tensors: &HashMap<String, Tensor>, name: &str) -> Result<Vec<f32>, String> {
     tensors
         .get(name)
@@ -119,8 +133,8 @@ struct CqtFilter {
 fn cqt_filters() -> Vec<CqtFilter> {
     let fmin = 32.703_195_662_574_83;
     let ratio = 2.0f64.powf(1.0 / 24.0);
-    // librosa 0.6-0.7 (what BTC was trained with): Q = filter_scale / (2^(1/bpo) - 1).
-    let q = 1.0 / (ratio - 1.0);
+    // librosa >= 0.9 (what groove-agent-x runs): Q = filter_scale / alpha, alpha = (r^2 - 1) / (r^2 + 1), r = 2^(1/bpo).
+    let q = (ratio * ratio + 1.0) / (ratio * ratio - 1.0);
     let freqs: Vec<f64> = (0..FEATURE)
         .map(|bin| fmin * 2.0f64.powf(bin as f64 / 24.0))
         .collect();

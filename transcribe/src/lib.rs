@@ -4,7 +4,7 @@ mod audio;
 mod beat;
 #[cfg(feature = "btc")]
 mod btc;
-#[cfg(all(feature = "btc", test))]
+#[cfg(feature = "btc")]
 mod btc_pickle;
 mod chroma;
 mod hmm;
@@ -14,7 +14,7 @@ mod tests;
 pub use audio::decode;
 pub use beat::estimate_beats;
 #[cfg(feature = "btc")]
-pub use btc::{analyze_btc, btc_features};
+pub use btc::{analyze_btc, btc_features, convert_btc_checkpoint};
 
 /// One chord, or "N" for no chord, between two times in seconds.
 #[derive(Clone, Debug, PartialEq)]
