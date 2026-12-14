@@ -49,7 +49,12 @@ struct Note {
 
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
-    match args.iter().map(String::as_str).collect::<Vec<_>>().as_slice() {
+    match args
+        .iter()
+        .map(String::as_str)
+        .collect::<Vec<_>>()
+        .as_slice()
+    {
         ["label", als] => label(als),
         ["score", als, tsv] => score(als, tsv, &default_sf2()),
         ["score", als, tsv, sf2] => score(als, tsv, sf2),
@@ -88,7 +93,9 @@ fn read_als(path: &str) -> (f64, Vec<Note>) {
     let mut notes = Vec::new();
     // Arrangement clips sit in ArrangerAutomation; session clips (ClipSlot) are skipped.
     for section in xml.split("<ArrangerAutomation>").skip(1) {
-        let section = &section[..section.find("</ArrangerAutomation>").unwrap_or(section.len())];
+        let section = &section[..section
+            .find("</ArrangerAutomation>")
+            .unwrap_or(section.len())];
         for clip in section.split("<MidiClip ").skip(1) {
             read_clip(clip, &mut notes);
         }
@@ -104,7 +111,11 @@ fn read_clip(clip: &str, out: &mut Vec<Note>) {
     let loop_end = value(clip, "LoopEnd").expect("LoopEnd");
     let looped = clip.contains("<LoopOn Value=\"true\"");
     // shortcut: looped clips repeat from LoopStart and ignore StartRelative; fine for these chord sets.
-    let period = if looped { loop_end - loop_start } else { end - start };
+    let period = if looped {
+        loop_end - loop_start
+    } else {
+        end - start
+    };
     for key_track in clip.split("<KeyTrack ").skip(1) {
         // .als lists the note events before the MidiKey of their KeyTrack.
         let Some(pitch) = value(key_track, "MidiKey") else {
@@ -115,7 +126,10 @@ fn read_clip(clip: &str, out: &mut Vec<Note>) {
             if tag.contains("IsEnabled=\"false\"") {
                 continue;
             }
-            let (t, dur) = (num(tag, "Time=\"").unwrap(), num(tag, "Duration=\"").unwrap());
+            let (t, dur) = (
+                num(tag, "Time=\"").unwrap(),
+                num(tag, "Duration=\"").unwrap(),
+            );
             let velocity = num(tag, "Velocity=\"").unwrap_or(100.0).clamp(1.0, 127.0) as u8;
             let mut k = 0.0;
             while start + k * period < end {
@@ -176,7 +190,11 @@ fn name_chord(pitches: &[u8]) -> Vec<String> {
 }
 
 fn note_name(pitch: u8) -> String {
-    format!("{}{}", NAMES[(pitch % 12) as usize], i32::from(pitch) / 12 - 1)
+    format!(
+        "{}{}",
+        NAMES[(pitch % 12) as usize],
+        i32::from(pitch) / 12 - 1
+    )
 }
 
 /// Pitches sounding for at least a quarter beat inside [t0, t1).
@@ -194,7 +212,9 @@ fn sounding(notes: &[Note], t0: f64, t1: f64) -> Vec<u8> {
 fn label(als: &str) {
     let (tempo, notes) = read_als(als);
     let last = notes.iter().map(|n| n.end).fold(0.0, f64::max);
-    println!("# {als} at {tempo} BPM. Columns: start beat, end beat, label, notes. Edit labels, then score.");
+    println!(
+        "# {als} at {tempo} BPM. Columns: start beat, end beat, label, notes. Edit labels, then score."
+    );
     let mut rows: Vec<(f64, f64, String, String)> = Vec::new();
     for h in 0..(last / HALF).ceil() as usize {
         let t0 = h as f64 * HALF;
@@ -203,8 +223,16 @@ fn label(als: &str) {
             continue;
         }
         let names = name_chord(&pitches);
-        let name = if names.is_empty() { "?".to_string() } else { names.join(",") };
-        let notes_text = pitches.iter().map(|&p| note_name(p)).collect::<Vec<_>>().join(" ");
+        let name = if names.is_empty() {
+            "?".to_string()
+        } else {
+            names.join(",")
+        };
+        let notes_text = pitches
+            .iter()
+            .map(|&p| note_name(p))
+            .collect::<Vec<_>>()
+            .join(" ");
         match rows.last_mut() {
             Some(r) if r.1 == t0 && r.2 == name && r.3 == notes_text => r.1 = t0 + HALF,
             _ => rows.push((t0, t0 + HALF, name, notes_text)),
@@ -227,7 +255,12 @@ fn render(notes: &[Note], tempo: f64, sf2: &str) -> Vec<f32> {
     // Note-offs sort before note-ons at the same frame so repeated notes retrigger.
     let mut events: Vec<(usize, bool, u8, u8)> = notes
         .iter()
-        .flat_map(|n| [(frame(n.start), true, n.pitch, n.velocity), (frame(n.end), false, n.pitch, 0)])
+        .flat_map(|n| {
+            [
+                (frame(n.start), true, n.pitch, n.velocity),
+                (frame(n.end), false, n.pitch, 0),
+            ]
+        })
         .collect();
     events.sort_by_key(|e| (e.0, e.1));
     let total = events.last().map_or(0, |e| e.0) + 2 * SR as usize;
@@ -251,7 +284,10 @@ fn render(notes: &[Note], tempo: f64, sf2: &str) -> Vec<f32> {
 }
 
 fn btc_weights() -> Option<Vec<u8>> {
-    let dev = concat!(env!("CARGO_MANIFEST_DIR"), "/../target/btc/btc_large_voca.safetensors");
+    let dev = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../target/btc/btc_large_voca.safetensors"
+    );
     std::env::var("CHORD_VOICER_BTC")
         .ok()
         .into_iter()
@@ -262,7 +298,11 @@ fn btc_weights() -> Option<Vec<u8>> {
 /// Root and sorted pitch classes of a symbol; None for N or unparsable text.
 fn shape(symbol: &str) -> Option<(u8, Vec<u8>)> {
     let c = parse(symbol).ok()?;
-    let mut pcs: Vec<u8> = c.tones.iter().map(|t| (c.root + t.semitones) % 12).collect();
+    let mut pcs: Vec<u8> = c
+        .tones
+        .iter()
+        .map(|t| (c.root + t.semitones) % 12)
+        .collect();
     pcs.sort_unstable();
     pcs.dedup();
     Some((c.root, pcs))
@@ -302,7 +342,11 @@ impl Tally {
         };
         self.root += usize::from(want.iter().any(|w| w.0 == *root));
         self.exact += usize::from(want.iter().any(|w| w.0 == *root && w.1 == *pcs));
-        self.majmin += usize::from(thirds.iter().any(|&(r, t)| r == *root && third(*root, pcs) == Some(t)));
+        self.majmin += usize::from(
+            thirds
+                .iter()
+                .any(|&(r, t)| r == *root && third(*root, pcs) == Some(t)),
+        );
     }
 
     fn row(&self, model: &str) -> String {
@@ -361,7 +405,9 @@ fn score(als: &str, tsv: &str, sf2: &str) {
             for ((_, segs), tally) in models.iter().zip(&mut tallies) {
                 let got = pick(segs, secs(t), secs(t + HALF));
                 let got_shape = shape(got);
-                miss |= got_shape.as_ref().is_none_or(|s| !want.iter().any(|w| w.0 == s.0));
+                miss |= got_shape
+                    .as_ref()
+                    .is_none_or(|s| !want.iter().any(|w| w.0 == s.0));
                 tally.add(&want, got_shape.as_ref());
                 got_line.push(format!("{got:<8}"));
             }
@@ -371,7 +417,10 @@ fn score(als: &str, tsv: &str, sf2: &str) {
             t += HALF;
         }
     }
-    println!("{als} at {tempo} BPM, {:.0} s rendered", audio.len() as f64 / f64::from(SR));
+    println!(
+        "{als} at {tempo} BPM, {:.0} s rendered",
+        audio.len() as f64 / f64::from(SR)
+    );
     println!("| Model | Cells | Root | Maj/min | Exact |\n| --- | --- | --- | --- | --- |");
     for ((model, _), tally) in models.iter().zip(&tallies) {
         println!("{}", tally.row(model));

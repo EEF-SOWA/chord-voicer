@@ -8,6 +8,10 @@ license.workspace = true
 name = "chord-voicer"
 path = "src/main.rs"
 
+[[bin]]
+name = "analyze-worker"
+path = "src/bin/analyze_worker.rs"
+
 [dependencies]
 chord_voicer_core = { path = "../core" }
 chord_voicer_ui = { path = "../ui" }
@@ -27,7 +31,7 @@ chord_voicer_transcribe = { path = "../transcribe" }
 cpal = { version = "0.18", features = ["wasm-bindgen"] }
 wasm-bindgen = "0.2"
 wasm-bindgen-futures = "0.4"
-web-sys = { version = "0.3", features = ["Window", "Document", "HtmlCanvasElement", "Blob", "BlobPropertyBag", "Url", "HtmlAnchorElement", "HtmlInputElement", "FileList", "File", "Element", "HtmlElement", "CssStyleDeclaration", "Location", "Response", "RequestInit"] }
+web-sys = { version = "0.3", features = ["Window", "Document", "HtmlCanvasElement", "Blob", "BlobPropertyBag", "Url", "HtmlAnchorElement", "HtmlInputElement", "FileList", "File", "Element", "HtmlElement", "CssStyleDeclaration", "Location", "Response", "RequestInit", "Worker", "MessageEvent", "DedicatedWorkerGlobalScope", "console"] }
 js-sys = "0.3"
 
 [dev-dependencies]

@@ -165,7 +165,10 @@ impl App {
                 let json = self.editor.project.to_json();
                 #[cfg(target_arch = "wasm32")]
                 if let Some(id) = self.song_id {
-                    files::post_song(id, song::gax_save_body(&self.editor.project, self.editor.downbeat));
+                    files::post_song(
+                        id,
+                        song::gax_save_body(&self.editor.project, self.editor.downbeat),
+                    );
                     self.song_loading = true;
                     self.editor.analysis_status = Some("Saving to eefsowa.xyz...".into());
                     return;
@@ -241,6 +244,10 @@ impl App {
 
     #[cfg(target_arch = "wasm32")]
     fn poll_song(&mut self, ctx: &egui::Context) {
+        if let Some((meta, samples)) = files::take_analyzed() {
+            self.song_loading = false;
+            self.finish_analysis(song::from_worker(&meta, samples));
+        }
         for (label, got) in files::take_fetched() {
             let result = got.and_then(|bytes| match label {
                 "chords" => song::gax_chords(&bytes).map(|c| self.load_song_chords(c)),
@@ -305,9 +312,14 @@ impl App {
         self.editor.analysis_status = Some("Analyzing...".into());
     }
 
-    // shortcut: the browser analyzes on the UI thread and freezes for a few seconds; move to a web worker if songs get long.
+    /// Analyzes in a web worker so the page keeps drawing; without the worker it falls back to the UI thread.
     #[cfg(target_arch = "wasm32")]
     fn analyze_bytes(&mut self, bytes: Vec<u8>) {
+        if files::analyze_in_worker(&bytes).is_ok() {
+            self.song_loading = true;
+            self.editor.analysis_status = Some("Analyzing...".into());
+            return;
+        }
         let result = song::analyze(&bytes, None);
         self.finish_analysis(result);
     }

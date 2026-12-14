@@ -9,6 +9,7 @@ type Fetched = (&'static str, Result<Vec<u8>, String>);
 thread_local! {
     static PICKED: RefCell<Option<(String, Vec<u8>)>> = const { RefCell::new(None) };
     static FETCHED: RefCell<Vec<Fetched>> = const { RefCell::new(Vec::new()) };
+    static ANALYZED: RefCell<Option<(String, Vec<f32>)>> = const { RefCell::new(None) };
 }
 
 pub fn save(name: &str, _label: &str, ext: &str, bytes: &[u8]) {
@@ -125,7 +126,9 @@ pub fn fetch_song(id: u32) {
 pub fn post_song(id: u32, body: String) {
     wasm_bindgen_futures::spawn_local(async move {
         let url = format!("/api/songs/{id}/voicer.json");
-        let got = get(&url, Some(body)).await.map_err(|e| format!("{url}: {e:?}"));
+        let got = get(&url, Some(body))
+            .await
+            .map_err(|e| format!("{url}: {e:?}"));
         FETCHED.with(|f| f.borrow_mut().push(("posted", got)));
     });
 }
@@ -138,9 +141,10 @@ async fn get(url: &str, body: Option<String>) -> Result<Vec<u8>, wasm_bindgen::J
         init.set_method("POST");
         init.set_body(&body.into());
     }
-    let resp: web_sys::Response = wasm_bindgen_futures::JsFuture::from(window.fetch_with_str_and_init(url, &init))
-        .await?
-        .dyn_into()?;
+    let resp: web_sys::Response =
+        wasm_bindgen_futures::JsFuture::from(window.fetch_with_str_and_init(url, &init))
+            .await?
+            .dyn_into()?;
     if !resp.ok() {
         return Err(format!("HTTP {}", resp.status()).into());
     }
@@ -150,4 +154,47 @@ async fn get(url: &str, body: Option<String>) -> Result<Vec<u8>, wasm_bindgen::J
 
 pub fn take_fetched() -> Vec<Fetched> {
     FETCHED.with(|f| std::mem::take(&mut *f.borrow_mut()))
+}
+
+/// Analyzes audio bytes in analyze-worker.js, next to the page; the result lands in take_analyzed().
+/// Trunk's worker script does not start its wasm, so a small loader does, holding messages until it runs.
+pub fn analyze_in_worker(bytes: &[u8]) -> Result<(), wasm_bindgen::JsValue> {
+    let href = web_sys::window().ok_or("no window")?.location().href()?;
+    let base = web_sys::Url::new_with_base("./analyze-worker", &href)?.href();
+    let loader = format!(
+        "importScripts('{base}.js'); const held = []; onmessage = e => held.push(e); \
+         wasm_bindgen('{base}_bg.wasm').then(() => held.forEach(e => onmessage(e)));"
+    );
+    let opts = web_sys::BlobPropertyBag::new();
+    opts.set_type("text/javascript");
+    let blob = web_sys::Blob::new_with_str_sequence_and_options(
+        &js_sys::Array::of1(&loader.into()),
+        &opts,
+    )?;
+    let url = web_sys::Url::create_object_url_with_blob(&blob)?;
+    let worker = web_sys::Worker::new(&url)?;
+    let done = worker.clone();
+    let done_url = url.clone();
+    let on_message = Closure::once_into_js(move |e: web_sys::MessageEvent| {
+        let msg: js_sys::Array = e.data().unchecked_into();
+        let meta = msg.get(0).as_string().unwrap_or_default();
+        let samples = js_sys::Float32Array::new(&msg.get(1)).to_vec();
+        ANALYZED.with(|a| *a.borrow_mut() = Some((meta, samples)));
+        done.terminate();
+        let _ = web_sys::Url::revoke_object_url(&done_url);
+    });
+    worker.set_onmessage(Some(on_message.unchecked_ref()));
+    let failed = worker.clone();
+    let on_error = Closure::once_into_js(move || {
+        let meta = r#"{"error": "the analysis worker failed"}"#.to_string();
+        ANALYZED.with(|a| *a.borrow_mut() = Some((meta, Vec::new())));
+        failed.terminate();
+        let _ = web_sys::Url::revoke_object_url(&url);
+    });
+    worker.set_onerror(Some(on_error.unchecked_ref()));
+    worker.post_message(&js_sys::Uint8Array::from(bytes))
+}
+
+pub fn take_analyzed() -> Option<(String, Vec<f32>)> {
+    ANALYZED.with(|a| a.borrow_mut().take())
 }
