@@ -3,8 +3,12 @@
 use std::cell::RefCell;
 use wasm_bindgen::{JsCast, closure::Closure};
 
+/// A fetch result: "chords" or "audio", and the body or an error.
+type Fetched = (&'static str, Result<Vec<u8>, String>);
+
 thread_local! {
     static PICKED: RefCell<Option<(String, Vec<u8>)>> = const { RefCell::new(None) };
+    static FETCHED: RefCell<Vec<Fetched>> = const { RefCell::new(Vec::new()) };
 }
 
 pub fn save(name: &str, _label: &str, ext: &str, bytes: &[u8]) {
@@ -82,4 +86,48 @@ fn pick(label: String, exts: &[&str]) -> Result<(), wasm_bindgen::JsValue> {
 
 pub fn take_picked() -> Option<(String, Vec<u8>)> {
     PICKED.with(|p| p.borrow_mut().take())
+}
+
+/// Song id from a ?song=<id> page URL, as eefsowa.xyz opens the editor.
+pub fn song_param() -> Option<u32> {
+    let search = web_sys::window()?.location().search().ok()?;
+    search
+        .trim_start_matches('?')
+        .split('&')
+        .find_map(|kv| kv.strip_prefix("song="))?
+        .parse()
+        .ok()
+}
+
+/// Fetches the song's chords, then its original audio; each result lands in take_fetched() as "chords" or "audio".
+pub fn fetch_song(id: u32) {
+    wasm_bindgen_futures::spawn_local(async move {
+        for (label, url) in [
+            ("chords", format!("/api/songs/{id}/chords.json")),
+            ("audio", format!("/audio/{id}/orig")),
+        ] {
+            let got = get(&url).await.map_err(|e| format!("{url}: {e:?}"));
+            let failed = got.is_err();
+            FETCHED.with(|f| f.borrow_mut().push((label, got)));
+            if failed {
+                break;
+            }
+        }
+    });
+}
+
+async fn get(url: &str) -> Result<Vec<u8>, wasm_bindgen::JsValue> {
+    let window = web_sys::window().ok_or("no window")?;
+    let resp: web_sys::Response = wasm_bindgen_futures::JsFuture::from(window.fetch_with_str(url))
+        .await?
+        .dyn_into()?;
+    if !resp.ok() {
+        return Err(format!("HTTP {}", resp.status()).into());
+    }
+    let buf = wasm_bindgen_futures::JsFuture::from(resp.array_buffer()?).await?;
+    Ok(js_sys::Uint8Array::new(&buf).to_vec())
+}
+
+pub fn take_fetched() -> Vec<Fetched> {
+    FETCHED.with(|f| std::mem::take(&mut *f.borrow_mut()))
 }

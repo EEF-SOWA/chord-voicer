@@ -485,6 +485,7 @@ dependencies = [
  "js-sys",
  "rfd",
  "rustysynth",
+ "serde_json",
  "ureq",
  "wasm-bindgen",
  "wasm-bindgen-futures",

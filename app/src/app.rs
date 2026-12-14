@@ -43,6 +43,9 @@ pub struct App {
     /// Song analysis running on a worker thread (desktop).
     #[cfg(not(target_arch = "wasm32"))]
     job: Option<std::sync::mpsc::Receiver<Analysis>>,
+    /// A ?song=<id> load from eefsowa.xyz is still arriving (web).
+    #[cfg(target_arch = "wasm32")]
+    song_loading: bool,
 }
 
 impl App {
@@ -63,6 +66,8 @@ impl App {
             presets: Vec::new(),
             #[cfg(not(target_arch = "wasm32"))]
             job: None,
+            #[cfg(target_arch = "wasm32")]
+            song_loading: false,
         };
         let mut app = app;
         app.load_player();
@@ -70,6 +75,12 @@ impl App {
         #[cfg(not(target_arch = "wasm32"))]
         if let Some(bytes) = saved_sf2().and_then(|p| std::fs::read(p).ok()) {
             app.load_sf2(&bytes, false);
+        }
+        #[cfg(target_arch = "wasm32")]
+        if let Some(id) = files::song_param() {
+            files::fetch_song(id);
+            app.song_loading = true;
+            app.editor.analysis_status = Some("Loading the song from eefsowa.xyz...".into());
         }
         app
     }
@@ -203,6 +214,46 @@ impl App {
         ));
     }
 
+    /// Chart, tempo and bar 1 from the site's chord analysis; the original audio follows separately.
+    #[cfg(target_arch = "wasm32")]
+    fn load_song_chords(&mut self, chords: song::GaxChords) {
+        self.clear_recording();
+        let chart = tr::to_chart(&chords.segments, chords.bpm, chords.bar1);
+        self.editor.load_analysis(&chart, chords.bpm);
+        self.editor.downbeat = Some(chords.bar1);
+        self.segments = chords.segments;
+        self.set_song_status("eefsowa.xyz, loading audio");
+        self.load_player();
+    }
+
+    #[cfg(target_arch = "wasm32")]
+    fn poll_song(&mut self, ctx: &egui::Context) {
+        for (label, got) in files::take_fetched() {
+            let result = got.and_then(|bytes| match label {
+                "chords" => song::gax_chords(&bytes).map(|c| self.load_song_chords(c)),
+                _ => {
+                    self.song_loading = false;
+                    let (samples, rate) = tr::decode(&bytes, Some("m4a"))?;
+                    self.recording = Some(song::Recording {
+                        samples,
+                        rate,
+                        downbeat: self.editor.downbeat.unwrap_or(0.0),
+                    });
+                    self.editor.play_original = Some(false);
+                    self.set_song_status("eefsowa.xyz");
+                    Ok(())
+                }
+            });
+            if let Err(err) = result {
+                self.song_loading = false;
+                self.editor.analysis_status = Some(format!("Song load failed: {err}"));
+            }
+        }
+        if self.song_loading {
+            ctx.request_repaint_after(std::time::Duration::from_millis(200));
+        }
+    }
+
     #[cfg(not(target_arch = "wasm32"))]
     fn analyze_bytes(&mut self, bytes: Vec<u8>) {
         self.spawn_job(move || song::analyze(&bytes, None));
@@ -328,6 +379,8 @@ impl App {
 
 impl eframe::App for App {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
+        #[cfg(target_arch = "wasm32")]
+        self.poll_song(ui.ctx());
         #[cfg(target_arch = "wasm32")]
         if let Some((label, bytes)) = files::take_picked() {
             if label == MIDI_LABEL {

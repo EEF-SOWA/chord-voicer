@@ -18,6 +18,80 @@ pub struct Recording {
     pub downbeat: f32,
 }
 
+/// Chords of a song analyzed by eefsowa.xyz (its tools/chords.py JSON).
+#[cfg(any(target_arch = "wasm32", test))]
+pub struct GaxChords {
+    pub bpm: f32,
+    pub bar1: f32,
+    pub segments: Vec<tr::Segment>,
+}
+
+/// Reads {"bpm": f|null, "bar1": f, "segments": [[start, end, "A:min7"], ...]}; no tempo means 120 BPM from 0 s.
+#[cfg(any(target_arch = "wasm32", test))]
+pub fn gax_chords(json: &[u8]) -> Result<GaxChords, String> {
+    let v: serde_json::Value = serde_json::from_slice(json).map_err(|e| e.to_string())?;
+    let segments = v["segments"]
+        .as_array()
+        .ok_or("no segments")?
+        .iter()
+        .map(|s| {
+            Some(tr::Segment {
+                start: s[0].as_f64()? as f32,
+                end: s[1].as_f64()? as f32,
+                symbol: btc_symbol(s[2].as_str()?),
+            })
+        })
+        .collect::<Option<Vec<_>>>()
+        .ok_or("bad segment")?;
+    Ok(GaxChords {
+        bpm: v["bpm"].as_f64().unwrap_or(120.0) as f32,
+        bar1: v["bar1"].as_f64().unwrap_or(0.0) as f32,
+        segments,
+    })
+}
+
+/// BTC's root:quality label as a chart symbol; N and X (unknown) become N.
+#[cfg(any(target_arch = "wasm32", test))]
+fn btc_symbol(label: &str) -> String {
+    let (root, quality) = label.split_once(':').unwrap_or((label, "maj"));
+    let suffix = match quality {
+        "maj" => "",
+        "min" => "m",
+        "min6" => "m6",
+        "maj6" => "6",
+        "min7" => "m7",
+        "minmaj7" => "mMaj7",
+        "hdim7" => "m7b5",
+        q @ ("dim" | "aug" | "maj7" | "7" | "dim7" | "sus2" | "sus4") => q,
+        _ => return "N".into(),
+    };
+    if matches!(root, "N" | "X") {
+        return "N".into();
+    }
+    format!("{root}{suffix}")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn reads_gax_chords() {
+        let json = br#"{"bpm": 96.0, "bar1": 0.5, "segments": [[0.0, 0.5, "N"], [0.5, 3.0, "A:min7"], [3.0, 5.5, "C#:hdim7"], [5.5, 8.0, "F"], [8.0, 9.0, "X"]]}"#;
+        let song = gax_chords(json).unwrap();
+        assert_eq!((song.bpm, song.bar1), (96.0, 0.5));
+        let symbols: Vec<&str> = song.segments.iter().map(|s| s.symbol.as_str()).collect();
+        assert_eq!(symbols, ["N", "Am7", "C#m7b5", "F", "N"]);
+        for q in ["maj", "min", "dim", "aug", "min6", "maj6", "min7", "minmaj7", "maj7", "7", "dim7", "hdim7", "sus2", "sus4"] {
+            let s = btc_symbol(&format!("Bb:{q}"));
+            assert!(chord_voicer_core::parse(&s).is_ok(), "{q} -> {s}");
+        }
+        let none = gax_chords(br#"{"bpm": null, "bar1": 0, "segments": []}"#).unwrap();
+        assert_eq!(none.bpm, 120.0);
+        assert!(gax_chords(br#"{"segments": [[0, "x"]]}"#).is_err());
+    }
+}
+
 pub fn analyze(bytes: &[u8], ext: Option<&str>) -> Result<Analysis, String> {
     let (samples, sr) = tr::decode(bytes, ext)?;
     if samples.len() < sr as usize * 2 {
