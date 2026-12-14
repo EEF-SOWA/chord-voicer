@@ -1,0 +1,36 @@
+# /Users/sungha/Documents/Ableton Live Projects/Ableton Live Projects 2/Piano Project/Piano.als at 118 BPM. Columns: start beat, end beat, label, notes. Edit labels, then score.
+16	18	?	Ab2 Bb2 F3 G3 C4 C5
+18	20	?	Bb2 F3
+20	22	?	G2 C3 F3 G3 Bb3 Eb4 F4
+22	24	Cm7,Eb6/C	C3 G3 Bb3 Eb4
+24	26	Fm11/Ab	Ab2 Bb2 F3 G3 C4 Eb4 Eb5
+26	28	Bb	Bb2 F3 D5
+28	30	?	G2 C3 F3 G3 Eb4 G4 D5 Eb5 F5
+30	32	?	C3 G3 Eb4 G4 D5 Eb5 G5 Ab5 Bb5
+32	34	Fm11/Ab	Ab3 Bb3 Eb4 F4 G4 Bb5 Eb6
+34	36	?	Bb3 F4 Bb5
+36	38	?	B3 C4 G4 D5 F5 G5
+38	40	Csus2,Gsus4/C	C3 C4 G4 D5
+40	42	?	Ab2 Bb2 Eb3 F3 G3 G4 C5 D5 Eb5
+42	44	?	Bb2 F3 G4
+44	46	Cm11/G	G2 C3 F3 G3 F4 Bb4 D5 Eb5
+46	48	?	C3 G3
+48	50	?	Bb2 Bb3 Bb4 Eb5
+52	54	Bbadd9/C	C3 D3 C4 D4 Bb4 D5 F5
+54	56	Ebsus2,Bbsus4/Eb	Eb3 Eb4 Bb4 Eb5 F5
+56	58	?	Ab2 Bb2 Ab3 Bb3 Eb4 Bb4 D5 Eb5
+58	60	?	Bb2 Bb3 Eb4 Bb4 D5
+60	62	?	G2 C3 G3 C4 F4 Bb4 Eb5 F5 Bb5
+62	64	Cm11	C3 C4 F4 Bb4 D5 Eb5 Bb5
+154	156	?	Bb3
+156	158	?	Bb3 Bb4 Eb5
+158	160	Bbsus4,Ebsus2/Bb	Bb4 Eb5 F5
+160	162	?	A4
+162	166	?	A4 C5 D5
+166	168	Fmaj9	F3 C4 A4 E5 G5
+168	170	G	G3 D4 B4 D5
+170	172	?	E3 A3 E4 G4 C5 D5
+174	176	Fsus2,Csus4/F	F3 C4 G4 C5
+176	178	?	G3 D4
+178	180	Asus2,Esus4/A	A3 E4 B5
+180	182	Csus2,Gsus4/C	C4 G4 D5 C6

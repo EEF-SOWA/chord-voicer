@@ -481,6 +481,7 @@ dependencies = [
  "cpal",
  "eframe",
  "egui",
+ "flate2",
  "js-sys",
  "rfd",
  "rustysynth",

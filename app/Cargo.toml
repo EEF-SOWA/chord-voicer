@@ -28,3 +28,6 @@ wasm-bindgen = "0.2"
 wasm-bindgen-futures = "0.4"
 web-sys = { version = "0.3", features = ["Window", "Document", "HtmlCanvasElement", "Blob", "BlobPropertyBag", "Url", "HtmlAnchorElement", "HtmlInputElement", "FileList", "File", "Element", "HtmlElement", "CssStyleDeclaration"] }
 js-sys = "0.3"
+
+[dev-dependencies]
+flate2 = "1.1.11"
