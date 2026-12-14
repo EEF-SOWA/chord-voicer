@@ -89,11 +89,13 @@ impl PlayerState {
         }
     }
 
-    fn fill_original(&mut self, data: &mut [f32], channels: usize, mut pos: f64) {
-        let recording = self
-            .recording
-            .as_ref()
-            .expect("original playback has a recording");
+    /// Adds the original recording on top of the chord notes and moves the playhead to the song time.
+    fn mix_original(&mut self, data: &mut [f32], channels: usize, mut pos: f64) {
+        // Silence instead of a panic if the recording is removed mid-playback.
+        let Some(recording) = self.recording.as_ref() else {
+            self.rewind();
+            return;
+        };
         let step = f64::from(recording.rate) / f64::from(self.sample_rate);
         for frame in data.chunks_exact_mut(channels) {
             let index = pos as usize;
@@ -101,17 +103,19 @@ impl PlayerState {
                 let b = recording.samples.get(index + 1).copied().unwrap_or(a);
                 a + (b - a) * pos.fract() as f32
             });
-            frame.fill(sample.clamp(-1.0, 1.0));
+            for out in frame.iter_mut() {
+                *out = (*out + sample).clamp(-1.0, 1.0);
+            }
             pos += step;
         }
         if pos >= recording.samples.len() as f64 {
             self.rewind();
-        } else {
-            self.original_frame = Some(pos);
-            self.pos_ticks +=
-                data.len() as f64 / channels as f64 * f64::from(self.tempo) * f64::from(PPQ)
-                    / (60.0 * f64::from(self.sample_rate));
+            return;
         }
+        // Derived from the audio position so a tempo change mid-play cannot drift from the song.
+        let seconds = pos / f64::from(recording.rate) - f64::from(recording.downbeat);
+        self.original_frame = Some(pos);
+        self.pos_ticks = seconds * f64::from(self.tempo) / 60.0 * f64::from(PPQ);
     }
 
     fn rewind(&mut self) {
@@ -123,10 +127,6 @@ impl PlayerState {
     }
 
     fn fill(&mut self, data: &mut [f32], channels: usize) {
-        if let Some(pos) = self.original_frame {
-            self.fill_original(data, channels, pos);
-            return;
-        }
         for block in data.chunks_mut(channels * SUB_BLOCK) {
             let frames = block.len() / channels;
             if self.playing {
@@ -148,6 +148,9 @@ impl PlayerState {
                     frame[1] = right[i];
                 }
             }
+        }
+        if let Some(pos) = self.original_frame {
+            self.mix_original(data, channels, pos);
         }
     }
 }
@@ -304,8 +307,13 @@ impl Player {
 
     /// Back to the built-in synth.
     pub fn use_builtin(&self) {
-        let mut s = self.lock();
-        s.synth = Voice::Builtin(Synth::new(s.sample_rate));
+        let sample_rate = self.lock().sample_rate;
+        // The SoundFont is freed after unlocking so a large one never blocks audio.
+        let old = std::mem::replace(
+            &mut self.lock().synth,
+            Voice::Builtin(Synth::new(sample_rate)),
+        );
+        drop(old);
     }
 }
 
@@ -341,6 +349,33 @@ mod tests {
         assert!(!s.playing);
         assert_eq!(s.pos_ticks, 0.0);
         assert_eq!(s.original_frame, None);
+    }
+
+    #[test]
+    fn missing_recording_stops_original_playback() {
+        let mut s = state();
+        s.original_frame = Some(0.0);
+        let mut block = [0.5; 4];
+        s.fill(&mut block, 2);
+        assert!(!s.playing);
+        assert_eq!(s.original_frame, None);
+    }
+
+    #[test]
+    fn tempo_change_keeps_playhead_on_song_time() {
+        let mut s = state();
+        s.sample_rate = 8.0;
+        s.recording = Some(Recording {
+            samples: vec![0.0; 16],
+            rate: 8,
+            downbeat: 0.0,
+        });
+        s.original_frame = Some(0.0);
+        s.fill(&mut [0.0; 4], 1);
+        s.tempo = 60.0;
+        s.fill(&mut [0.0; 4], 1);
+        // One second of audio at 60 BPM is one beat.
+        assert_eq!(s.pos_ticks, 480.0);
     }
 
     #[test]
