@@ -42,7 +42,7 @@ fn main() {
         x.len() as f32 / sr as f32,
         t.elapsed()
     );
-    for s in segs.iter().take(40) {
+    for s in &segs {
         println!("{:7.2} {:7.2} {}", s.start, s.end, s.symbol);
     }
     println!("{}", chord_voicer_transcribe::to_chart(&segs, bpm, offset));
