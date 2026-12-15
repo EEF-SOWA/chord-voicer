@@ -11,7 +11,7 @@ mod hmm;
 #[cfg(test)]
 mod tests;
 
-pub use audio::decode;
+pub use audio::{decode, resample};
 pub use beat::estimate_beats;
 #[cfg(feature = "btc")]
 pub use btc::{analyze_btc, btc_features, convert_btc_checkpoint};

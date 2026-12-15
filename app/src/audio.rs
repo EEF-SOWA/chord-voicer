@@ -225,7 +225,13 @@ impl Player {
         s.playing = true;
     }
 
-    pub fn set_recording(&self, recording: Option<Recording>) {
+    /// Recordings above the output rate are resampled here, since mix_original's linear interpolation would alias them.
+    pub fn set_recording(&self, mut recording: Option<Recording>) {
+        let out_rate = self.lock().sample_rate as u32;
+        if let Some(r) = recording.as_mut().filter(|r| r.rate > out_rate) {
+            r.samples = chord_voicer_transcribe::resample(&r.samples, r.rate, out_rate);
+            r.rate = out_rate;
+        }
         let old = std::mem::replace(&mut self.lock().recording, recording);
         drop(old);
     }
