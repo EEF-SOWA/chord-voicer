@@ -236,6 +236,7 @@ impl App {
         self.clear_recording();
         let chart = tr::to_chart(&chords.segments, chords.bpm, chords.bar1);
         self.editor.load_analysis(&chart, chords.bpm);
+        self.editor.history = Default::default();
         self.editor.downbeat = Some(chords.bar1);
         self.segments = chords.segments;
         self.set_song_status("eefsowa.xyz, loading audio");
@@ -342,6 +343,8 @@ impl App {
             }) => {
                 self.clear_recording();
                 self.editor.load_analysis(&chart, bpm);
+                // undo past a new song would pair its audio with the old chart
+                self.editor.history = Default::default();
                 self.editor.downbeat = Some(recording.downbeat);
                 self.recording = Some(recording);
                 self.segments = segments;
