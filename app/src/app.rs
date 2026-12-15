@@ -43,9 +43,12 @@ pub struct App {
     /// Song analysis running on a worker thread (desktop).
     #[cfg(not(target_arch = "wasm32"))]
     job: Option<std::sync::mpsc::Receiver<Analysis>>,
-    /// A ?song=<id> load or save on eefsowa.xyz is still pending (web).
+    /// A ?song=<id> load or a worker analysis is still pending (web).
     #[cfg(target_arch = "wasm32")]
     song_loading: bool,
+    /// A Save to eefsowa.xyz is still pending (web).
+    #[cfg(target_arch = "wasm32")]
+    song_saving: bool,
     /// The eefsowa.xyz song this editor opened; Save stores the edit there (web).
     #[cfg(target_arch = "wasm32")]
     song_id: Option<u32>,
@@ -71,6 +74,8 @@ impl App {
             job: None,
             #[cfg(target_arch = "wasm32")]
             song_loading: false,
+            #[cfg(target_arch = "wasm32")]
+            song_saving: false,
             #[cfg(target_arch = "wasm32")]
             song_id: None,
         };
@@ -169,7 +174,7 @@ impl App {
                         id,
                         song::gax_save_body(&self.editor.project, self.editor.downbeat),
                     );
-                    self.song_loading = true;
+                    self.song_saving = true;
                     self.editor.analysis_status = Some("Saving to eefsowa.xyz...".into());
                     return;
                 }
@@ -260,7 +265,7 @@ impl App {
                     self.load_player();
                 }),
                 "posted" => {
-                    self.song_loading = false;
+                    self.song_saving = false;
                     self.editor.analysis_status = Some("Saved to eefsowa.xyz".into());
                     Ok(())
                 }
@@ -278,11 +283,15 @@ impl App {
                 }
             });
             if let Err(err) = result {
-                self.song_loading = false;
+                if label == "posted" {
+                    self.song_saving = false;
+                } else {
+                    self.song_loading = false;
+                }
                 self.editor.analysis_status = Some(format!("eefsowa.xyz {label} failed: {err}"));
             }
         }
-        if self.song_loading {
+        if self.song_loading || self.song_saving {
             ctx.request_repaint_after(std::time::Duration::from_millis(200));
         }
     }

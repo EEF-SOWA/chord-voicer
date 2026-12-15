@@ -157,7 +157,9 @@ pub fn take_fetched() -> Vec<Fetched> {
 }
 
 /// Analyzes audio bytes in analyze-worker.js, next to the page; the result lands in take_analyzed().
+/// If the worker fails (its script or wasm did not load), the analysis reruns on the UI thread.
 /// Trunk's worker script does not start its wasm, so a small loader does, holding messages until it runs.
+// shortcut: the worker files carry no content hash, so a 10 min cache can pair a new page with an old worker after a deploy; add ?v= when worker_meta changes.
 pub fn analyze_in_worker(bytes: &[u8]) -> Result<(), wasm_bindgen::JsValue> {
     let href = web_sys::window().ok_or("no window")?.location().href()?;
     let base = web_sys::Url::new_with_base("./analyze-worker", &href)?.href();
@@ -185,9 +187,10 @@ pub fn analyze_in_worker(bytes: &[u8]) -> Result<(), wasm_bindgen::JsValue> {
     });
     worker.set_onmessage(Some(on_message.unchecked_ref()));
     let failed = worker.clone();
+    let retry = bytes.to_vec();
     let on_error = Closure::once_into_js(move || {
-        let meta = r#"{"error": "the analysis worker failed"}"#.to_string();
-        ANALYZED.with(|a| *a.borrow_mut() = Some((meta, Vec::new())));
+        let result = crate::song::worker_meta(crate::song::analyze(&retry, None));
+        ANALYZED.with(|a| *a.borrow_mut() = Some(result));
         failed.terminate();
         let _ = web_sys::Url::revoke_object_url(&url);
     });

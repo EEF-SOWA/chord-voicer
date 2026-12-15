@@ -3,6 +3,7 @@ name = "chord_voicer_app"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
+default-run = "chord-voicer"
 
 [[bin]]
 name = "chord-voicer"

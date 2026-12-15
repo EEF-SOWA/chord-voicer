@@ -51,8 +51,6 @@ pub fn gax_chords(json: &[u8]) -> Result<GaxChords, String> {
 }
 
 /// An analysis as the web worker sends it: JSON without the samples, plus the samples.
-// used by the analyze-worker bin only
-#[allow(dead_code)]
 #[cfg(any(target_arch = "wasm32", test))]
 pub fn worker_meta(result: Result<Analysis, String>) -> (String, Vec<f32>) {
     match result {
