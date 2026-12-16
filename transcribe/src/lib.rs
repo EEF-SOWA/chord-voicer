@@ -57,7 +57,7 @@ pub fn analyze(samples: &[f32], sr: u32) -> Vec<Segment> {
 /// Chord chart in 4/4 bars with a half-bar grid, starting at offset seconds.
 /// Each half bar takes the chord with the most time in it. N takes the previous chord.
 pub fn to_chart(segs: &[Segment], bpm: f32, offset: f32) -> String {
-    if !(bpm > 0.0) {
+    if bpm.is_nan() || bpm <= 0.0 {
         return String::new();
     }
     let half = 120.0 / bpm; // two beats

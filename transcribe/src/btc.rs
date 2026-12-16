@@ -34,7 +34,7 @@ pub fn analyze_btc(samples: &[f32], sr: u32, weights: &[u8]) -> Result<Vec<Segme
     if ![1, FEATURE].contains(&mean.len()) || ![1, FEATURE].contains(&std.len()) {
         return Err(format!("BTC mean/std must each have 1 or {FEATURE} values"));
     }
-    if std.iter().any(|v| *v == 0.0) {
+    if std.contains(&0.0) {
         return Err("BTC checkpoint std contains zero".into());
     }
 
@@ -50,11 +50,11 @@ pub fn analyze_btc(samples: &[f32], sr: u32, weights: &[u8]) -> Result<Vec<Segme
     let symbols: Vec<String> = ids.into_iter().map(chord_symbol).collect();
     let mut segments: Vec<Segment> = Vec::new();
     for (i, symbol) in symbols.iter().enumerate() {
-        if let Some(last) = segments.last_mut() {
-            if last.symbol == *symbol {
-                last.end = (i + 1) as f32 * time_unit;
-                continue;
-            }
+        if let Some(last) = segments.last_mut()
+            && last.symbol == *symbol
+        {
+            last.end = (i + 1) as f32 * time_unit;
+            continue;
         }
         segments.push(Segment {
             start: i as f32 * time_unit,
@@ -78,7 +78,8 @@ fn features_at_rate(x: &[f32]) -> Vec<[f32; FEATURE]> {
 pub fn convert_btc_checkpoint(pt: &[u8], out: &std::path::Path) -> Result<usize, String> {
     let mut tensors = HashMap::new();
     for (name, t) in crate::btc_pickle::load_legacy(pt)? {
-        let tensor = Tensor::from_vec(t.values, t.shape, &Device::Cpu).map_err(|e| e.to_string())?;
+        let tensor =
+            Tensor::from_vec(t.values, t.shape, &Device::Cpu).map_err(|e| e.to_string())?;
         tensors.insert(name, tensor);
     }
     if !tensors.contains_key("mean") || !tensors.contains_key("std") {
@@ -206,7 +207,7 @@ fn run_chunks(
     let mut padded = features.to_vec();
     padded.resize(features.len() + pad, [0.0; FEATURE]);
     let mut ids = Vec::with_capacity(features.len());
-    for (start, batch) in padded.chunks_exact(FRAME).enumerate() {
+    for (start, batch) in padded.as_chunks::<FRAME>().0.iter().enumerate() {
         let predictions = infer(batch)?;
         if predictions.len() != FRAME {
             return Err("BTC model returned a chunk with an invalid frame count".into());

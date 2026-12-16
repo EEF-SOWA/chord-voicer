@@ -15,6 +15,7 @@ use crate::song::Recording;
 const SUB_BLOCK: usize = 64;
 
 /// Sound source: the built-in preview synth or a loaded SoundFont.
+#[allow(clippy::large_enum_variant)] // one Voice per player, so the size gap costs nothing
 enum Voice {
     Builtin(Synth),
     Sf2(Box<Synthesizer>),

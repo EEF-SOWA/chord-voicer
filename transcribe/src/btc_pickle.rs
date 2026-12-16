@@ -120,12 +120,16 @@ pub(crate) fn load_legacy(bytes: &[u8]) -> Result<HashMap<String, TensorData>, S
         let byte_count = count.checked_mul(width).ok_or("storage size overflow")?;
         let data = take(bytes, &mut pos, byte_count)?;
         let values = if width == 4 {
-            data.chunks_exact(4)
-                .map(|b| f32::from_le_bytes(b.try_into().unwrap()))
+            data.as_chunks::<4>()
+                .0
+                .iter()
+                .map(|b| f32::from_le_bytes(*b))
                 .collect()
         } else {
-            data.chunks_exact(8)
-                .map(|b| f64::from_le_bytes(b.try_into().unwrap()) as f32)
+            data.as_chunks::<8>()
+                .0
+                .iter()
+                .map(|b| f64::from_le_bytes(*b) as f32)
                 .collect()
         };
         raw.insert(key, values);
@@ -138,7 +142,6 @@ pub(crate) fn load_legacy(bytes: &[u8]) -> Result<HashMap<String, TensorData>, S
             offset,
             shape,
             stride,
-            kind: _,
             ..
         } = value
         else {
@@ -346,7 +349,13 @@ fn parse(bytes: &[u8], start: usize) -> Result<(Value, usize), String> {
                     return Err("odd SETITEMS item count".into());
                 }
                 let mut entries = dict.borrow_mut();
-                entries.extend(items.chunks_exact(2).map(|p| (p[0].clone(), p[1].clone())));
+                entries.extend(
+                    items
+                        .as_chunks::<2>()
+                        .0
+                        .iter()
+                        .map(|[k, v]| (k.clone(), v.clone())),
+                );
                 stack.push(Value::Dict(dict.clone()));
             }
             b's' => {
@@ -523,24 +532,28 @@ fn array_from_state(state: Value) -> Result<Value, String> {
         .try_fold(1usize, |a, &b| a.checked_mul(b))
         .ok_or("numpy array size overflow")?;
     let values = if kind.ends_with("f4") || kind == "float32" {
-        raw.chunks_exact(4)
+        raw.as_chunks::<4>()
+            .0
+            .iter()
             .take(count)
             .map(|b| {
                 if kind.starts_with('>') {
-                    f32::from_be_bytes(b.try_into().unwrap())
+                    f32::from_be_bytes(*b)
                 } else {
-                    f32::from_le_bytes(b.try_into().unwrap())
+                    f32::from_le_bytes(*b)
                 }
             })
             .collect::<Vec<_>>()
     } else if kind.ends_with("f8") || kind == "float64" {
-        raw.chunks_exact(8)
+        raw.as_chunks::<8>()
+            .0
+            .iter()
             .take(count)
             .map(|b| {
                 if kind.starts_with('>') {
-                    f64::from_be_bytes(b.try_into().unwrap()) as f32
+                    f64::from_be_bytes(*b) as f32
                 } else {
-                    f64::from_le_bytes(b.try_into().unwrap()) as f32
+                    f64::from_le_bytes(*b) as f32
                 }
             })
             .collect::<Vec<_>>()
@@ -642,13 +655,15 @@ fn take_mark(stack: &mut Vec<Value>) -> Result<Vec<Value>, String> {
     Ok(stack.split_off(i).into_iter().skip(1).collect())
 }
 fn make_dict(items: Vec<Value>) -> Result<Value, String> {
-    if items.len() % 2 != 0 {
+    if !items.len().is_multiple_of(2) {
         return Err("odd DICT item count".into());
     }
     Ok(Value::Dict(Rc::new(RefCell::new(
         items
-            .chunks_exact(2)
-            .map(|p| (p[0].clone(), p[1].clone()))
+            .as_chunks::<2>()
+            .0
+            .iter()
+            .map(|[k, v]| (k.clone(), v.clone()))
             .collect(),
     ))))
 }

@@ -28,7 +28,12 @@ fn main() {
     let t = std::time::Instant::now();
     // .f32 is raw mono little-endian at 22050 Hz, e.g. from ffmpeg -ac 1 -ar 22050 -f f32le.
     let (x, sr) = if ext.as_deref() == Some("f32") {
-        let x = bytes.chunks_exact(4).map(|b| f32::from_le_bytes(b.try_into().unwrap())).collect();
+        let x = bytes
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .map(|b| f32::from_le_bytes(*b))
+            .collect();
         (x, 22_050)
     } else {
         chord_voicer_transcribe::decode(&bytes, ext.as_deref()).expect("decode")

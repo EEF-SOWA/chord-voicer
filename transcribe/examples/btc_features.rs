@@ -7,14 +7,23 @@ fn main() {
     };
     let bytes = std::fs::read(input).expect("read input");
     let (x, sr) = if input.ends_with(".f32") {
-        let x = bytes.chunks_exact(4).map(|b| f32::from_le_bytes(b.try_into().unwrap())).collect();
+        let x = bytes
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .map(|b| f32::from_le_bytes(*b))
+            .collect();
         (x, 22_050)
     } else {
         let ext = input.rsplit_once('.').map(|(_, e)| e.to_ascii_lowercase());
         chord_voicer_transcribe::decode(&bytes, ext.as_deref()).expect("decode")
     };
     let rows = chord_voicer_transcribe::btc_features(&x, sr);
-    let flat: Vec<u8> = rows.iter().flatten().flat_map(|v| v.to_le_bytes()).collect();
+    let flat: Vec<u8> = rows
+        .iter()
+        .flatten()
+        .flat_map(|v| v.to_le_bytes())
+        .collect();
     std::fs::write(out, flat).expect("write features");
     eprintln!("{} frames", rows.len());
 }

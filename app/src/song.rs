@@ -168,93 +168,6 @@ fn btc_symbol(label: &str) -> String {
     format!("{root}{suffix}")
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn reads_gax_chords() {
-        let analysis = Analysis {
-            chart: "| Am7 |".into(),
-            bpm: 96.0,
-            model: "DSP",
-            segments: vec![tr::Segment {
-                start: 0.5,
-                end: 3.0,
-                symbol: "Am7".into(),
-            }],
-            recording: Recording {
-                samples: vec![0.25; 4],
-                rate: 22050,
-                downbeat: 0.5,
-            },
-        };
-        let (meta, samples) = worker_meta(Ok(analysis));
-        let back = from_worker(&meta, samples).unwrap();
-        assert_eq!(
-            (
-                back.chart.as_str(),
-                back.bpm,
-                back.model,
-                back.recording.rate
-            ),
-            ("| Am7 |", 96.0, "DSP", 22050)
-        );
-        assert_eq!(
-            (
-                back.segments[0].symbol.as_str(),
-                back.recording.samples.len()
-            ),
-            ("Am7", 4)
-        );
-        let (meta, _) = worker_meta(Err("too short".into()));
-        assert_eq!(
-            from_worker(&meta, Vec::new()).err().as_deref(),
-            Some("too short")
-        );
-
-        let mut project = chord_voicer_core::project::Project::new();
-        project.tempo = 101.0;
-        let (back, bar1) = gax_saved(gax_save_body(&project, Some(0.75)).as_bytes()).unwrap();
-        assert_eq!((back.to_json(), bar1), (project.to_json(), Some(0.75)));
-        assert!(gax_saved(br#"{"bar1": 1}"#).is_err());
-
-        let json = br#"{"bpm": 96.0, "bar1": 0.5, "segments": [[0.0, 0.5, "N"], [0.5, 3.0, "A:min7"], [3.0, 5.5, "C#:hdim7"], [5.5, 8.0, "F"], [8.0, 9.0, "X"]]}"#;
-        let song = gax_chords(json).unwrap();
-        assert_eq!((song.bpm, song.bar1), (96.0, 0.5));
-        let symbols: Vec<&str> = song.segments.iter().map(|s| s.symbol.as_str()).collect();
-        assert_eq!(symbols, ["N", "Am7", "C#m7b5", "F", "N"]);
-        assert_eq!(
-            (btc_symbol("Dbm7b5"), btc_symbol("Am7"), btc_symbol("N")),
-            ("Dbm7b5".into(), "Am7".into(), "N".into())
-        );
-        for q in [
-            "maj", "min", "dim", "aug", "min6", "maj6", "min7", "minmaj7", "maj7", "7", "dim7",
-            "hdim7", "sus2", "sus4",
-        ] {
-            let s = btc_symbol(&format!("Bb:{q}"));
-            assert!(chord_voicer_core::parse(&s).is_ok(), "{q} -> {s}");
-        }
-        let none = gax_chords(br#"{"bpm": null, "bar1": 0, "segments": []}"#).unwrap();
-        assert_eq!(none.bpm, 120.0);
-        assert!(gax_chords(br#"{"segments": [[0, "x"]]}"#).is_err());
-    }
-
-    #[test]
-    fn project_keeps_its_song() {
-        let project = chord_voicer_core::project::Project::new();
-        let segments = vec![tr::Segment {
-            start: 0.5,
-            end: 3.0,
-            symbol: "Am7".into(),
-        }];
-        let json = with_song(&project, "/m/song.wav".as_ref(), Some(0.5), &segments);
-        assert_eq!(chord_voicer_core::project::Project::from_json(&json), Ok(project.clone()));
-        assert_eq!(song_of(&json), Some(("/m/song.wav".into(), Some(0.5), segments)));
-        assert_eq!(song_of(&project.to_json()), None);
-    }
-}
-
 pub fn analyze(bytes: &[u8], ext: Option<&str>) -> Result<Analysis, String> {
     let (samples, sr) = tr::decode(bytes, ext)?;
     if samples.len() < sr as usize * 2 {
@@ -369,4 +282,97 @@ fn yt_dlp() -> std::path::PathBuf {
     .map(std::path::PathBuf::from)
     .find(|p| p.exists())
     .unwrap_or_else(|| "yt-dlp".into())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn reads_gax_chords() {
+        let analysis = Analysis {
+            chart: "| Am7 |".into(),
+            bpm: 96.0,
+            model: "DSP",
+            segments: vec![tr::Segment {
+                start: 0.5,
+                end: 3.0,
+                symbol: "Am7".into(),
+            }],
+            recording: Recording {
+                samples: vec![0.25; 4],
+                rate: 22050,
+                downbeat: 0.5,
+            },
+        };
+        let (meta, samples) = worker_meta(Ok(analysis));
+        let back = from_worker(&meta, samples).unwrap();
+        assert_eq!(
+            (
+                back.chart.as_str(),
+                back.bpm,
+                back.model,
+                back.recording.rate
+            ),
+            ("| Am7 |", 96.0, "DSP", 22050)
+        );
+        assert_eq!(
+            (
+                back.segments[0].symbol.as_str(),
+                back.recording.samples.len()
+            ),
+            ("Am7", 4)
+        );
+        let (meta, _) = worker_meta(Err("too short".into()));
+        assert_eq!(
+            from_worker(&meta, Vec::new()).err().as_deref(),
+            Some("too short")
+        );
+
+        let mut project = chord_voicer_core::project::Project::new();
+        project.tempo = 101.0;
+        let (back, bar1) = gax_saved(gax_save_body(&project, Some(0.75)).as_bytes()).unwrap();
+        assert_eq!((back.to_json(), bar1), (project.to_json(), Some(0.75)));
+        assert!(gax_saved(br#"{"bar1": 1}"#).is_err());
+
+        let json = br#"{"bpm": 96.0, "bar1": 0.5, "segments": [[0.0, 0.5, "N"], [0.5, 3.0, "A:min7"], [3.0, 5.5, "C#:hdim7"], [5.5, 8.0, "F"], [8.0, 9.0, "X"]]}"#;
+        let song = gax_chords(json).unwrap();
+        assert_eq!((song.bpm, song.bar1), (96.0, 0.5));
+        let symbols: Vec<&str> = song.segments.iter().map(|s| s.symbol.as_str()).collect();
+        assert_eq!(symbols, ["N", "Am7", "C#m7b5", "F", "N"]);
+        assert_eq!(
+            (btc_symbol("Dbm7b5"), btc_symbol("Am7"), btc_symbol("N")),
+            ("Dbm7b5".into(), "Am7".into(), "N".into())
+        );
+        for q in [
+            "maj", "min", "dim", "aug", "min6", "maj6", "min7", "minmaj7", "maj7", "7", "dim7",
+            "hdim7", "sus2", "sus4",
+        ] {
+            let s = btc_symbol(&format!("Bb:{q}"));
+            assert!(chord_voicer_core::parse(&s).is_ok(), "{q} -> {s}");
+        }
+        let none = gax_chords(br#"{"bpm": null, "bar1": 0, "segments": []}"#).unwrap();
+        assert_eq!(none.bpm, 120.0);
+        assert!(gax_chords(br#"{"segments": [[0, "x"]]}"#).is_err());
+    }
+
+    #[test]
+    fn project_keeps_its_song() {
+        let project = chord_voicer_core::project::Project::new();
+        let segments = vec![tr::Segment {
+            start: 0.5,
+            end: 3.0,
+            symbol: "Am7".into(),
+        }];
+        let json = with_song(&project, "/m/song.wav".as_ref(), Some(0.5), &segments);
+        assert_eq!(
+            chord_voicer_core::project::Project::from_json(&json),
+            Ok(project.clone())
+        );
+        assert_eq!(
+            song_of(&json),
+            Some(("/m/song.wav".into(), Some(0.5), segments))
+        );
+        assert_eq!(song_of(&project.to_json()), None);
+    }
 }

@@ -27,7 +27,7 @@ impl Key {
 pub fn suggest_next(key: Key, style: Style, prev: Option<&str>) -> Vec<String> {
     let from = prev.and_then(|p| from_prev(key, p));
     let mut ranked = row(style, from).to_vec();
-    ranked.sort_by(|a, b| b.1.cmp(&a.1));
+    ranked.sort_by_key(|r| std::cmp::Reverse(r.1));
     let mut picks: Vec<usize> = Vec::new();
     for (f, _) in ranked {
         if f < TT && !picks.contains(&f) {
