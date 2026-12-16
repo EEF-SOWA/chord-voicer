@@ -228,6 +228,9 @@ fn btc_weights() -> Option<Vec<u8>> {
 /// Audio bytes behind a link: direct audio files are fetched here, other pages (YouTube ...) go through yt-dlp.
 #[cfg(not(target_arch = "wasm32"))]
 pub fn fetch(url: &str) -> Result<(Vec<u8>, Option<String>), String> {
+    if !(url.starts_with("http://") || url.starts_with("https://")) {
+        return Err("links must start with http:// or https://".into());
+    }
     let path = url.split(['?', '#']).next().unwrap_or(url);
     let ext = path.rsplit_once('.').map(|(_, e)| e.to_ascii_lowercase());
     if let Some(ext) = ext.filter(|e| AUDIO_EXTS.contains(&e.as_str())) {
@@ -257,6 +260,7 @@ pub fn fetch(url: &str) -> Result<(Vec<u8>, Option<String>), String> {
         )
         .args(["--no-playlist", "-x", "--audio-format", "mp3", "-o"])
         .arg(dir.join("song.%(ext)s"))
+        .arg("--")
         .arg(url)
         .output()
         .map_err(|e| format!("yt-dlp not found ({e}); install it to analyze page links"))?;
@@ -265,7 +269,7 @@ pub fn fetch(url: &str) -> Result<(Vec<u8>, Option<String>), String> {
         return Err(err.lines().last().unwrap_or("yt-dlp failed").to_string());
     }
     let bytes = std::fs::read(&out).map_err(|e| e.to_string())?;
-    let _ = std::fs::remove_file(&out);
+    let _ = std::fs::remove_dir_all(&dir);
     Ok((bytes, Some("mp3".into())))
 }
 
@@ -287,6 +291,13 @@ fn yt_dlp() -> std::path::PathBuf {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn fetch_rejects_non_http_links() {
+        assert!(fetch("--exec=touch /tmp/x").is_err());
+        assert!(fetch("file:///etc/passwd").is_err());
+    }
 
     #[test]
     fn reads_gax_chords() {

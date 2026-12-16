@@ -271,8 +271,9 @@ impl Player {
         self.expected = Some(start + len);
         let end = sched.end.max(1) as f64;
         let mut from = start.max(0.0) % end;
-        let mut remaining = len;
-        let mut offset = 0.0;
+        // Count-in before tick 0 plays nothing; the song starts at the sample where it crosses 0.
+        let mut offset = (-start).clamp(0.0, len);
+        let mut remaining = len - offset;
         // At most two passes per block unless the loop is shorter than a block.
         for _ in 0..8 {
             if remaining <= 0.0 {
@@ -484,6 +485,18 @@ mod tests {
         // Wrap at sample 119: loop start retriggers the first note.
         assert_eq!(out, vec![(119, 60, 90)]);
         assert!(p.active[60]);
+    }
+
+    #[test]
+    fn count_in_waits_for_tick_zero() {
+        let (mut p, s) = (Player::default(), sched());
+        for start in [-300.0, -200.0, -100.0] {
+            assert!(run(&mut p, &s, start, 1.0, 100, true).is_empty());
+        }
+        assert!(run(&mut p, &s, -50.0, 1.0, 100, false).is_empty());
+        let mut p = Player::default();
+        run(&mut p, &s, -150.0, 1.0, 100, true);
+        assert_eq!(run(&mut p, &s, -50.0, 1.0, 100, true), vec![(50, 60, 90)]);
     }
 
     #[test]

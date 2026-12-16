@@ -101,7 +101,7 @@ impl Geo {
         (x - self.origin.x) * PPQ as f32 / self.zoom
     }
     fn y(&self, pitch: u8) -> f32 {
-        self.origin.y + (HIGH - pitch) as f32 * self.row_h
+        self.origin.y + (HIGH as i32 - pitch as i32) as f32 * self.row_h
     }
     fn row(&self, y: f32) -> i32 {
         ((y - self.origin.y) / self.row_h).floor() as i32

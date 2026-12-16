@@ -322,6 +322,10 @@ impl App {
                 if label == "posted" {
                     self.song_saving = false;
                 } else {
+                    if label == "saved" {
+                        // The saved edit could not be read, so Save downloads a file instead of overwriting it.
+                        self.song_id = None;
+                    }
                     self.song_loading = false;
                 }
                 self.editor.analysis_status = Some(format!("eefsowa.xyz {label} failed: {err}"));

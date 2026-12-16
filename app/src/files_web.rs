@@ -109,8 +109,10 @@ pub fn fetch_song(id: u32) {
             ("audio", format!("/audio/{id}/orig")),
         ] {
             let got = match get(&url, None).await {
-                // shortcut: any failure reads as "no saved edit", fine while the site only 404s here
-                Err(_) if label == "saved" => Ok(Vec::new()),
+                // Only a 404 means "no saved edit"; other failures must not let Save overwrite one.
+                Err(e) if label == "saved" && e.as_string().as_deref() == Some("HTTP 404") => {
+                    Ok(Vec::new())
+                }
                 got => got.map_err(|e| format!("{url}: {e:?}")),
             };
             let failed = got.is_err();
