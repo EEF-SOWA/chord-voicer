@@ -9,6 +9,7 @@ use chord_voicer_core::{
 
 mod panels;
 mod roll;
+mod theme;
 
 /// Requests the host (app or plugin) must carry out.
 #[derive(Clone, Debug, PartialEq)]
@@ -98,17 +99,21 @@ impl Editor {
 
     /// Draw the whole editor into ui and return host actions.
     pub fn show(&mut self, ui: &mut egui::Ui) -> Vec<Action> {
+        theme::ensure(ui.ctx());
         let mut out = Vec::new();
         self.prune_selection();
         self.edit_keys(ui, &mut out);
-        self.toolbar(ui, &mut out);
-        self.chart_rows(ui, &mut out);
-        self.chord_lane(ui, &mut out);
-        self.roll_tools(ui);
-        let roll_h = (ui.available_height() - roll::VEL_H - 70.0).max(120.0);
-        self.roll_area(ui, &mut out, roll_h);
-        self.velocity_lane(ui, &mut out);
-        self.status_bar(ui);
+        // The hosts hand over a bare root ui, so the editor paints its own background and margin.
+        egui::Frame::central_panel(ui.style()).show(ui, |ui| {
+            self.toolbar(ui, &mut out);
+            self.chart_rows(ui, &mut out);
+            self.roll_tools(ui);
+            self.chord_lane(ui, &mut out);
+            let gap = ui.spacing().item_spacing.y;
+            let roll_h = (ui.available_height() - roll::VEL_H - 2.0 * gap).max(120.0);
+            self.roll_area(ui, &mut out, roll_h);
+            self.velocity_lane(ui, &mut out);
+        });
         out
     }
 

@@ -13,7 +13,10 @@ use egui::{
     vec2,
 };
 
-use crate::{Action, Editor};
+use crate::{
+    Action, Editor,
+    theme::{self, MUTED, TEXT},
+};
 
 /// Lowest and highest MIDI pitch on the roll.
 const LOW: u8 = 24;
@@ -26,19 +29,18 @@ const EDGE_PX: f32 = 6.0;
 /// Pixels a velocity bar can be grabbed from.
 const GRAB_PX: f32 = 5.0;
 
-const BG: Color32 = Color32::from_gray(28);
-const BLACK_ROW: Color32 = Color32::from_gray(34);
-const GRID: Color32 = Color32::from_gray(46);
-const BAR_LINE: Color32 = Color32::from_gray(80);
-const LANE_BG: Color32 = Color32::from_gray(36);
-const CELL: Color32 = Color32::from_gray(58);
-const CELL_HOVER: Color32 = Color32::from_gray(78);
-const KEY_WHITE: Color32 = Color32::from_gray(220);
-const KEY_BLACK: Color32 = Color32::from_gray(55);
-const MUTED: Color32 = Color32::from_gray(150);
-const TEXT: Color32 = Color32::from_gray(235);
-const PLAYHEAD: Color32 = Color32::from_rgb(255, 120, 80);
-const SELECT_EDGE: Color32 = Color32::from_rgb(120, 180, 255);
+const BG: Color32 = Color32::from_rgb(19, 27, 44);
+const BLACK_ROW: Color32 = Color32::from_rgb(14, 21, 36);
+const GRID: Color32 = Color32::from_rgb(33, 43, 62);
+const BAR_LINE: Color32 = Color32::from_rgb(64, 78, 104);
+const LANE_BG: Color32 = theme::CARD;
+const CELL: Color32 = Color32::from_rgb(46, 38, 92);
+const CELL_HOVER: Color32 = Color32::from_rgb(70, 54, 140);
+const KEY_WHITE: Color32 = Color32::from_rgb(203, 213, 225);
+const KEY_BLACK: Color32 = Color32::from_rgb(30, 41, 59);
+const KEY_LABEL: Color32 = Color32::from_rgb(51, 65, 85);
+const PLAYHEAD: Color32 = theme::ACCENT;
+const SELECT_EDGE: Color32 = theme::PRIMARY;
 
 /// Piano roll view state. The drag holds the gesture started by the last press.
 pub(crate) struct View {
@@ -167,11 +169,8 @@ fn ids_in_rect(notes: &[Note], geo: &Geo, sel: Rect) -> Vec<u64> {
 }
 
 fn note_color(n: &Note) -> Color32 {
-    let (r, g, b) = if n.bass {
-        (230.0, 150.0, 60.0)
-    } else {
-        (95.0, 175.0, 240.0)
-    };
+    let base = if n.bass { theme::BASS } else { theme::PRIMARY };
+    let (r, g, b) = (base.r() as f32, base.g() as f32, base.b() as f32);
     let k = 0.45 + 0.55 * n.velocity as f32 / 127.0;
     Color32::from_rgb((r * k) as u8, (g * k) as u8, (b * k) as u8)
 }
@@ -223,7 +222,7 @@ fn paint_keys(p: &Painter, keys: Rect, geo: &Geo) {
                 Align2::RIGHT_CENTER,
                 label,
                 FontId::proportional(10.0),
-                Color32::from_gray(30),
+                KEY_LABEL,
             );
         }
     }
@@ -234,11 +233,14 @@ fn paint_keys(p: &Painter, keys: Rect, geo: &Geo) {
 }
 
 impl Editor {
-    /// Snap, zoom and row height controls above the roll.
+    /// Snap, zoom and row height controls above the roll, with the selection on the right.
     pub(crate) fn roll_tools(&mut self, ui: &mut Ui) {
+        let status = self.selection_text();
         let view = &mut self.view;
         ui.horizontal(|ui| {
+            ui.label(egui::RichText::new("Snap").color(MUTED));
             egui::ComboBox::from_id_salt("snap")
+                .width(64.0)
                 .selected_text(snap_label(view.grid))
                 .show_ui(ui, |ui| {
                     for (grid, label) in [
@@ -250,8 +252,13 @@ impl Editor {
                         ui.selectable_value(&mut view.grid, grid, label);
                     }
                 });
-            ui.add(Slider::new(&mut view.zoom, 20.0..=400.0).text("px/beat"));
-            ui.add(Slider::new(&mut view.row_h, 6.0..=24.0).text("row px"));
+            ui.label(egui::RichText::new("Zoom").color(MUTED));
+            ui.add(Slider::new(&mut view.zoom, 20.0..=400.0).show_value(false));
+            ui.label(egui::RichText::new("Rows").color(MUTED));
+            ui.add(Slider::new(&mut view.row_h, 6.0..=24.0).show_value(false));
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                ui.label(egui::RichText::new(status).color(MUTED));
+            });
         });
     }
 
