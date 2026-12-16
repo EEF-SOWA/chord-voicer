@@ -13,8 +13,12 @@ pub fn save(name: &str, label: &str, ext: &str, bytes: &[u8]) {
     }
 }
 
+pub fn pick(label: &str, exts: &[&str]) -> Option<std::path::PathBuf> {
+    rfd::FileDialog::new().add_filter(label, exts).pick_file()
+}
+
 pub fn open(label: &str, exts: &[&str]) -> Option<Vec<u8>> {
-    let path = rfd::FileDialog::new().add_filter(label, exts).pick_file()?;
+    let path = pick(label, exts)?;
     match std::fs::read(&path) {
         Ok(bytes) => Some(bytes),
         Err(err) => {

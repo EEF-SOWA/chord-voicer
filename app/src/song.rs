@@ -55,12 +55,7 @@ pub fn gax_chords(json: &[u8]) -> Result<GaxChords, String> {
 pub fn worker_meta(result: Result<Analysis, String>) -> (String, Vec<f32>) {
     match result {
         Ok(a) => {
-            let segments: Vec<_> = a
-                .segments
-                .iter()
-                .map(|s| serde_json::json!([s.start, s.end, s.symbol]))
-                .collect();
-            let meta = serde_json::json!({"chart": a.chart, "bpm": a.bpm, "model": a.model, "segments": segments,
+            let meta = serde_json::json!({"chart": a.chart, "bpm": a.bpm, "model": a.model, "segments": segments_json(&a.segments),
                 "rate": a.recording.rate, "downbeat": a.recording.downbeat});
             (meta.to_string(), a.recording.samples)
         }
@@ -75,19 +70,7 @@ pub fn from_worker(meta: &str, samples: Vec<f32>) -> Result<Analysis, String> {
     if let Some(err) = v["error"].as_str() {
         return Err(err.into());
     }
-    let segments = v["segments"]
-        .as_array()
-        .ok_or("no segments")?
-        .iter()
-        .map(|s| {
-            Some(tr::Segment {
-                start: s[0].as_f64()? as f32,
-                end: s[1].as_f64()? as f32,
-                symbol: s[2].as_str()?.into(),
-            })
-        })
-        .collect::<Option<Vec<_>>>()
-        .ok_or("bad segment")?;
+    let segments = parse_segments(&v["segments"]).ok_or("bad segments")?;
     Ok(Analysis {
         chart: v["chart"].as_str().ok_or("no chart")?.into(),
         bpm: v["bpm"].as_f64().ok_or("no bpm")? as f32,
@@ -99,6 +82,54 @@ pub fn from_worker(meta: &str, samples: Vec<f32>) -> Result<Analysis, String> {
             downbeat: v["downbeat"].as_f64().unwrap_or(0.0) as f32,
         },
     })
+}
+
+/// Segments as [start, end, symbol] arrays.
+fn segments_json(segments: &[tr::Segment]) -> serde_json::Value {
+    segments
+        .iter()
+        .map(|s| serde_json::json!([s.start, s.end, s.symbol]))
+        .collect()
+}
+
+fn parse_segments(v: &serde_json::Value) -> Option<Vec<tr::Segment>> {
+    v.as_array()?
+        .iter()
+        .map(|s| {
+            Some(tr::Segment {
+                start: s[0].as_f64()? as f32,
+                end: s[1].as_f64()? as f32,
+                symbol: s[2].as_str()?.into(),
+            })
+        })
+        .collect()
+}
+
+/// A project saved with its analyzed song: the project JSON plus "audio" (the file path), "bar1" and "segments".
+/// Project::from_json and the plugin ignore the extra keys.
+#[cfg(not(target_arch = "wasm32"))]
+pub fn with_song(
+    project: &chord_voicer_core::project::Project,
+    audio: &std::path::Path,
+    bar1: Option<f32>,
+    segments: &[tr::Segment],
+) -> String {
+    let mut v = serde_json::to_value(project).unwrap_or_default();
+    v["audio"] = audio.to_string_lossy().into();
+    v["bar1"] = bar1.into();
+    v["segments"] = segments_json(segments);
+    serde_json::to_string_pretty(&v).unwrap_or_default()
+}
+
+/// The song saved by with_song: audio path, bar 1 and segments; None for a plain project.
+#[cfg(not(target_arch = "wasm32"))]
+pub fn song_of(json: &str) -> Option<(std::path::PathBuf, Option<f32>, Vec<tr::Segment>)> {
+    let v: serde_json::Value = serde_json::from_str(json).ok()?;
+    Some((
+        v["audio"].as_str()?.into(),
+        v["bar1"].as_f64().map(|b| b as f32),
+        parse_segments(&v["segments"]).unwrap_or_default(),
+    ))
 }
 
 /// The edit saved on eefsowa.xyz: {"bar1": f|null, "project": <Project>}.
@@ -207,6 +238,20 @@ mod tests {
         let none = gax_chords(br#"{"bpm": null, "bar1": 0, "segments": []}"#).unwrap();
         assert_eq!(none.bpm, 120.0);
         assert!(gax_chords(br#"{"segments": [[0, "x"]]}"#).is_err());
+    }
+
+    #[test]
+    fn project_keeps_its_song() {
+        let project = chord_voicer_core::project::Project::new();
+        let segments = vec![tr::Segment {
+            start: 0.5,
+            end: 3.0,
+            symbol: "Am7".into(),
+        }];
+        let json = with_song(&project, "/m/song.wav".as_ref(), Some(0.5), &segments);
+        assert_eq!(chord_voicer_core::project::Project::from_json(&json), Ok(project.clone()));
+        assert_eq!(song_of(&json), Some(("/m/song.wav".into(), Some(0.5), segments)));
+        assert_eq!(song_of(&project.to_json()), None);
     }
 }
 

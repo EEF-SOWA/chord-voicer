@@ -43,6 +43,12 @@ pub struct App {
     /// Song analysis running on a worker thread (desktop).
     #[cfg(not(target_arch = "wasm32"))]
     job: Option<std::sync::mpsc::Receiver<Analysis>>,
+    /// The analyzed song's file, saved with the project so Open brings back Original audio (desktop).
+    #[cfg(not(target_arch = "wasm32"))]
+    audio_path: Option<std::path::PathBuf>,
+    /// The file the running analysis came from; it becomes audio_path when the analysis succeeds.
+    #[cfg(not(target_arch = "wasm32"))]
+    next_audio: Option<std::path::PathBuf>,
     /// A ?song=<id> load or a worker analysis is still pending (web).
     #[cfg(target_arch = "wasm32")]
     song_loading: bool,
@@ -72,6 +78,10 @@ impl App {
             presets: Vec::new(),
             #[cfg(not(target_arch = "wasm32"))]
             job: None,
+            #[cfg(not(target_arch = "wasm32"))]
+            audio_path: None,
+            #[cfg(not(target_arch = "wasm32"))]
+            next_audio: None,
             #[cfg(target_arch = "wasm32")]
             song_loading: false,
             #[cfg(target_arch = "wasm32")]
@@ -178,10 +188,36 @@ impl App {
                     self.editor.analysis_status = Some("Saving to eefsowa.xyz...".into());
                     return;
                 }
+                #[cfg(not(target_arch = "wasm32"))]
+                let json = match &self.audio_path {
+                    Some(path) => song::with_song(
+                        &self.editor.project,
+                        path,
+                        self.editor.downbeat,
+                        &self.segments,
+                    ),
+                    None => json,
+                };
                 files::save("chord-voicer.json", PROJECT_LABEL, "json", json.as_bytes());
             }
             Action::Open => self.open_project(),
             Action::ImportAudio => {
+                #[cfg(not(target_arch = "wasm32"))]
+                if self.job.is_none()
+                    && let Some(path) = files::pick(AUDIO_LABEL, song::AUDIO_EXTS)
+                {
+                    match std::fs::read(&path) {
+                        Ok(bytes) => {
+                            self.next_audio = Some(path);
+                            self.analyze_bytes(bytes);
+                        }
+                        Err(err) => {
+                            self.editor.analysis_status =
+                                Some(format!("Open {}: {err}", path.display()));
+                        }
+                    }
+                }
+                #[cfg(target_arch = "wasm32")]
                 if let Some(bytes) = files::open(AUDIO_LABEL, song::AUDIO_EXTS) {
                     self.analyze_bytes(bytes);
                 }
@@ -303,6 +339,9 @@ impl App {
 
     #[cfg(not(target_arch = "wasm32"))]
     fn analyze_url(&mut self, url: String) {
+        if self.job.is_none() {
+            self.next_audio = None;
+        }
         self.spawn_job(move || {
             let (bytes, ext) = song::fetch(&url)?;
             song::analyze(&bytes, ext.as_deref())
@@ -351,6 +390,10 @@ impl App {
                 recording,
             }) => {
                 self.clear_recording();
+                #[cfg(not(target_arch = "wasm32"))]
+                {
+                    self.audio_path = self.next_audio.take();
+                }
                 self.editor.load_analysis(&chart, bpm);
                 // undo past a new song would pair its audio with the old chart
                 self.editor.history = Default::default();
@@ -367,6 +410,10 @@ impl App {
 
     fn clear_recording(&mut self) {
         self.recording = None;
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            self.audio_path = None;
+        }
         self.segments.clear();
         self.editor.downbeat = None;
         self.editor.play_original = None;
@@ -411,17 +458,52 @@ impl App {
     }
 
     fn open_project_bytes(&mut self, bytes: &[u8]) {
-        let loaded = std::str::from_utf8(bytes)
-            .map_err(|e| e.to_string())
-            .and_then(Project::from_json);
+        let text = std::str::from_utf8(bytes).map_err(|e| e.to_string());
+        let loaded = text.clone().and_then(Project::from_json);
         match loaded {
             Ok(project) => {
                 self.clear_recording();
                 self.editor.history.push(&self.editor.project);
                 self.editor.project = project;
                 self.load_player();
+                #[cfg(not(target_arch = "wasm32"))]
+                if let Some((path, bar1, segments)) = text.ok().and_then(song::song_of) {
+                    self.reopen_song(path, bar1, segments);
+                }
             }
             Err(err) => eprintln!("open project: {err}"),
+        }
+    }
+
+    /// Decodes the song a saved project points to, so Original audio and Re-split work again.
+    #[cfg(not(target_arch = "wasm32"))]
+    fn reopen_song(
+        &mut self,
+        path: std::path::PathBuf,
+        bar1: Option<f32>,
+        segments: Vec<tr::Segment>,
+    ) {
+        let decoded = std::fs::read(&path)
+            .map_err(|e| e.to_string())
+            .and_then(|bytes| tr::decode(&bytes, None));
+        match decoded {
+            Ok((samples, rate)) => {
+                let downbeat = bar1.unwrap_or(0.0);
+                self.recording = Some(song::Recording {
+                    samples,
+                    rate,
+                    downbeat,
+                });
+                self.segments = segments;
+                self.editor.downbeat = Some(downbeat);
+                self.editor.play_original = Some(false);
+                self.audio_path = Some(path);
+                self.set_song_status("reopened");
+            }
+            Err(err) => {
+                self.editor.analysis_status =
+                    Some(format!("Original audio {}: {err}", path.display()));
+            }
         }
     }
 }
