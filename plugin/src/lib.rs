@@ -13,6 +13,7 @@ use nice_plug::{
     context::gui::GuiContext,
     editor::dpi::LogicalSize,
     midi::{Channel, Key, VoiceID},
+    params::persist::PersistentField,
     prelude::*,
 };
 use nice_plug_egui::{
@@ -47,7 +48,36 @@ impl Sched {
 #[derive(Params)]
 struct VoicerParams {
     #[persist = "project"]
+    project: ProjectField,
+}
+
+/// The persisted project. nice-plug's setState only deserializes and never calls activate(),
+/// so a host state load republishes the schedule and flags the editor from here.
+struct ProjectField {
     project: Mutex<Project>,
+    shared: Arc<Shared>,
+}
+
+impl ProjectField {
+    fn lock(&self) -> std::sync::LockResult<std::sync::MutexGuard<'_, Project>> {
+        self.project.lock()
+    }
+}
+
+impl<'a> PersistentField<'a, Project> for ProjectField {
+    fn set(&self, new_value: Project) {
+        self.shared.publish(&new_value);
+        if let Ok(mut p) = self.project.lock() {
+            *p = new_value;
+        }
+        self.shared.loaded.store(true, Relaxed);
+    }
+    fn map<F, R>(&self, f: F) -> R
+    where
+        F: Fn(&Project) -> R,
+    {
+        f(&self.project.lock().unwrap_or_else(|e| e.into_inner()))
+    }
 }
 
 /// GUI-side state shared by the plugin (activate) and the editor.
@@ -55,6 +85,8 @@ struct Shared {
     input: Mutex<triple_buffer::Input<Sched>>,
     playhead: AtomicU32,
     playing: AtomicBool,
+    /// Set when the host loads a state, so an open editor reloads it.
+    loaded: AtomicBool,
 }
 
 impl Shared {
@@ -80,13 +112,17 @@ impl Default for ChordVoicer {
     fn default() -> Self {
         let project = Project::new();
         let (input, output) = triple_buffer::triple_buffer(&Sched::from_project(&project));
-        let params = Arc::new(VoicerParams {
-            project: Mutex::new(project.clone()),
-        });
         let shared = Arc::new(Shared {
             input: Mutex::new(input),
             playhead: AtomicU32::new(0),
             playing: AtomicBool::new(false),
+            loaded: AtomicBool::new(false),
+        });
+        let params = Arc::new(VoicerParams {
+            project: ProjectField {
+                project: Mutex::new(project.clone()),
+                shared: shared.clone(),
+            },
         });
         Self {
             params: params.clone(),
@@ -335,6 +371,7 @@ impl NiceEguiApp for VoicerEditor {
         _frame: &mut nice_plug_egui::Frame,
     ) -> Result<(), nice_plug_egui::baseview::HandlerError> {
         // The host may have loaded a different state while the window was closed.
+        self.shared.loaded.store(false, Relaxed);
         if let Ok(p) = self.params.project.lock()
             && self.last.as_ref() != Some(&*p)
         {
@@ -345,6 +382,13 @@ impl NiceEguiApp for VoicerEditor {
     }
 
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut nice_plug_egui::Frame) {
+        // The host loaded a state while the window was open: show it instead of the old edit.
+        if self.shared.loaded.swap(false, Relaxed)
+            && let Ok(p) = self.params.project.lock()
+        {
+            self.editor = Editor::new(p.clone());
+            self.last = Some(p.clone());
+        }
         let playing = self.shared.playing.load(Relaxed);
         self.editor.playing = playing;
         self.editor.playhead = playing.then(|| self.shared.playhead.load(Relaxed));
@@ -485,6 +529,19 @@ mod tests {
         // Wrap at sample 119: loop start retriggers the first note.
         assert_eq!(out, vec![(119, 60, 90)]);
         assert!(p.active[60]);
+    }
+
+    #[test]
+    fn host_state_load_reaches_audio_thread_and_editor() {
+        let mut plugin = ChordVoicer::default();
+        plugin.output.update();
+        let mut p = Project::new();
+        p.notes.truncate(1);
+        let want = Sched::from_project(&p).events;
+        PersistentField::set(&plugin.params.project, p);
+        assert!(plugin.output.update());
+        assert_eq!(plugin.output.peek_output_buffer().events, want);
+        assert!(plugin.shared.loaded.load(Relaxed));
     }
 
     #[test]
