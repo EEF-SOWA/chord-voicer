@@ -65,7 +65,8 @@ impl ProjectField {
 }
 
 impl<'a> PersistentField<'a, Project> for ProjectField {
-    fn set(&self, new_value: Project) {
+    fn set(&self, mut new_value: Project) {
+        new_value.sanitize();
         self.shared.publish(&new_value);
         if let Ok(mut p) = self.project.lock() {
             *p = new_value;
@@ -272,8 +273,9 @@ impl Default for Player {
 }
 
 impl Player {
+    /// Keeps `active`: with no expected position the next block counts as a jump and releases
+    /// every held note, since reset() itself cannot send events.
     pub fn reset(&mut self) {
-        self.active = [false; 128];
         self.expected = None;
     }
 
@@ -617,6 +619,14 @@ mod tests {
             vec![(0, 64, 0), (0, 60, 90), (959, 60, 0)]
         );
         assert_eq!(run(&mut p, &s, 1920.0, 1.0, 960, true), vec![(0, 64, 90)]);
+    }
+
+    #[test]
+    fn reset_releases_held_notes_on_next_block() {
+        let (mut p, s) = (Player::default(), sched());
+        run(&mut p, &s, 0.0, 1.0, 100, true);
+        p.reset();
+        assert_eq!(run(&mut p, &s, 100.0, 1.0, 100, true), vec![(0, 60, 0)]);
     }
 
     #[test]

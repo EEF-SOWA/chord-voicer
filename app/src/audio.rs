@@ -84,7 +84,9 @@ impl PlayerState {
             }
         }
         self.pos_ticks = to;
-        if to >= self.loop_end_tick as f64 {
+        // With the original playing, the song clock owns the playhead; a wrap here would replay
+        // bar 1 until mix_original moved it back past the end.
+        if to >= self.loop_end_tick as f64 && self.original_frame.is_none() {
             self.pos_ticks = 0.0;
             self.synth.all_off();
         }
@@ -400,6 +402,15 @@ mod tests {
         assert!((s.pos_ticks - 240.0).abs() < 1e-6);
         s.advance(12_100);
         assert_eq!(s.pos_ticks, 0.0);
+    }
+
+    #[test]
+    fn original_playback_runs_past_loop_end_without_wrapping() {
+        let mut s = state();
+        s.original_frame = Some(0.0);
+        s.pos_ticks = 470.0;
+        s.advance(1_000);
+        assert!((s.pos_ticks - 490.0).abs() < 1e-6);
     }
 
     fn state() -> PlayerState {

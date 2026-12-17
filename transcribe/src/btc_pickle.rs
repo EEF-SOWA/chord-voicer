@@ -154,12 +154,19 @@ pub(crate) fn load_legacy(bytes: &[u8]) -> Result<HashMap<String, TensorData>, S
             .iter()
             .try_fold(1usize, |a, &b| a.checked_mul(b))
             .ok_or("tensor size overflow")?;
+        // Checkpoint weights are never broadcast, so a larger shape is a malformed file.
+        if n > storage.len() {
+            return Err(format!("tensor {name} is larger than storage {key}"));
+        }
         let mut values = Vec::with_capacity(n);
         for flat in 0..n {
             let mut rem = flat;
             let mut at = offset;
             for d in (0..shape.len()).rev() {
-                at += (rem % shape[d]) * stride[d];
+                at = (rem % shape[d])
+                    .checked_mul(stride[d])
+                    .and_then(|step| at.checked_add(step))
+                    .ok_or_else(|| format!("tensor {name} index overflow"))?;
                 rem /= shape[d];
             }
             values.push(
@@ -174,13 +181,26 @@ pub(crate) fn load_legacy(bytes: &[u8]) -> Result<HashMap<String, TensorData>, S
     Ok(out)
 }
 
+/// Containers one pickle may build. BTC's checkpoint needs a few per tensor; the cap also bounds
+/// nesting, so dropping a hostile deeply nested value cannot overflow the stack.
+const MAX_CONTAINERS: usize = 20_000;
+
+// shortcut: memo reads deep-copy tuples, so a crafted pickle can still grow exponentially;
+// only the developer-run btc_convert reads pickles, switch Tuple to Rc if that changes.
 fn parse(bytes: &[u8], start: usize) -> Result<(Value, usize), String> {
     let mut pos = start;
     let mut stack = Vec::<Value>::new();
     let mut memo = HashMap::<u32, Value>::new();
+    let mut containers = 0usize;
     loop {
         let op = *bytes.get(pos).ok_or("pickle ended before STOP")?;
         pos += 1;
+        if matches!(op, b'}' | b']' | b')' | b'd' | b'l' | b't' | 0x85..=0x87) {
+            containers += 1;
+            if containers > MAX_CONTAINERS {
+                return Err("pickle has too many containers".into());
+            }
+        }
         match op {
             b'.' => return Ok((pop(&mut stack)?, pos)),
             0x80 => {
@@ -681,5 +701,28 @@ mod tests {
         let tensors = load_legacy(&bytes).unwrap();
         assert_eq!(tensors["mean"].shape, [2]);
         assert_eq!(tensors["mean"].values, [1.25, -0.5]);
+    }
+
+    #[test]
+    fn rejects_deep_nesting_and_oversized_tensors() {
+        // A deep drop needs more stack than a test thread has by default.
+        std::thread::Builder::new()
+            .stack_size(64 << 20)
+            .spawn(|| {
+                let mut deep = b"\x80\x02N".to_vec();
+                deep.extend(std::iter::repeat_n(0x85u8, MAX_CONTAINERS + 1));
+                deep.push(b'.');
+                assert!(parse(&deep, 0).is_err());
+            })
+            .unwrap()
+            .join()
+            .unwrap();
+
+        // Shape 1000000 over a 2-value storage.
+        let mut bytes = b"\x80\x02K\x00.\x80\x02M\xe9\x03.\x80\x02}q\x00.\x80\x02}q\x00(X\x04\x00\x00\x00meanctorch._utils\n_rebuild_tensor_v2\n((X\x07\x00\x00\x00storagectorch\nFloatStorage\nX\x01\x00\x00\x000X\x03\x00\x00\x00cpuK\x02tQK\x00J\x40\x42\x0f\x00\x85K\x00\x85\x89}tRu.\x80\x02](X\x01\x00\x00\x000e.".to_vec();
+        bytes.extend(2u64.to_le_bytes());
+        bytes.extend([0u8; 8]);
+        let err = load_legacy(&bytes).unwrap_err();
+        assert!(err.contains("larger than storage"), "{err}");
     }
 }

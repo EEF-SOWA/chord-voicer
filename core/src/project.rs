@@ -28,6 +28,9 @@ pub struct ChordSlot {
     pub len: u32,
 }
 
+/// Largest start or length a loaded project keeps, about 8700 bars.
+pub const MAX_TICK: u32 = 1 << 24;
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Project {
     pub version: u32,
@@ -179,7 +182,24 @@ impl Project {
         serde_json::to_string_pretty(self).unwrap_or_default()
     }
     pub fn from_json(s: &str) -> Result<Self, String> {
-        serde_json::from_str(s).map_err(|e| e.to_string())
+        let mut p: Self = serde_json::from_str(s).map_err(|e| e.to_string())?;
+        p.sanitize();
+        Ok(p)
+    }
+
+    /// Clamps a project read from a file or host state into the ranges the editor and players
+    /// assume: MIDI pitch and velocity, and ticks far enough below u32::MAX that sums cannot overflow.
+    pub fn sanitize(&mut self) {
+        for n in &mut self.notes {
+            n.pitch = n.pitch.min(127);
+            n.velocity = n.velocity.min(127);
+            n.start = n.start.min(MAX_TICK);
+            n.len = n.len.min(MAX_TICK);
+        }
+        for s in &mut self.chart {
+            s.start = s.start.min(MAX_TICK);
+            s.len = s.len.min(MAX_TICK);
+        }
     }
 
     fn push_voicing(&mut self, slot: usize, v: &Voicing) {
@@ -346,6 +366,27 @@ mod tests {
         p.chart.truncate(2);
         p.prune_notes();
         assert_eq!(p.notes.iter().map(|n| n.id).collect::<Vec<_>>(), vec![1, 3]);
+    }
+
+    #[test]
+    fn from_json_clamps_out_of_range_values() {
+        let mut p = project(chart("C"), vec![]);
+        p.notes.push(Note {
+            id: 1,
+            pitch: 200,
+            start: u32::MAX,
+            len: u32::MAX,
+            velocity: 255,
+            chord: None,
+            bass: false,
+        });
+        let p = Project::from_json(&p.to_json()).unwrap();
+        let n = &p.notes[0];
+        assert_eq!(
+            (n.pitch, n.velocity, n.start, n.len),
+            (127, 127, MAX_TICK, MAX_TICK)
+        );
+        assert_eq!(p.end_tick(), 2 * MAX_TICK);
     }
 
     #[test]

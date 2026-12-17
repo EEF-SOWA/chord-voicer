@@ -143,7 +143,9 @@ pub fn gax_saved(
     json: &[u8],
 ) -> Result<(chord_voicer_core::project::Project, Option<f32>), String> {
     let v: serde_json::Value = serde_json::from_slice(json).map_err(|e| e.to_string())?;
-    let project = serde_json::from_value(v["project"].clone()).map_err(|e| e.to_string())?;
+    let mut project: chord_voicer_core::project::Project =
+        serde_json::from_value(v["project"].clone()).map_err(|e| e.to_string())?;
+    project.sanitize();
     Ok((project, v["bar1"].as_f64().map(|b| b as f32)))
 }
 
