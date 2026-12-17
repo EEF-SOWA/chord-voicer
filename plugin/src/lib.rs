@@ -303,26 +303,36 @@ impl Player {
         if jumped || b.sched_changed {
             self.all_off(0, send);
         }
-        // Host positions jitter by fractions of a tick; continuing from the last block's end keeps
-        // an event on a tick boundary from playing twice or not at all.
-        let start = match self.expected {
+        // Cover ticks from where the last block ended: host positions jitter by fractions of a tick,
+        // so starting at the host position could play a boundary event twice or not at all.
+        // Timing still follows the host position, so the two clocks cannot drift apart.
+        let begin = match self.expected {
             Some(e) if !jumped => e,
             _ => start,
         };
-        let len = b.ticks_per_sample * b.samples as f64;
-        self.expected = Some(start + len);
-        let end = sched.end.max(1) as f64;
-        let mut from = start.max(0.0) % end;
+        let block_end = start + b.ticks_per_sample * b.samples as f64;
+        self.expected = Some(block_end);
         // Count-in before tick 0 plays nothing; the song starts at the sample where it crosses 0.
-        let mut offset = (-start).clamp(0.0, len);
-        let mut remaining = len - offset;
+        let begin = begin.max(0.0);
+        let end = sched.end.max(1) as f64;
+        let mut from = begin % end;
+        // Ticks from the block start; slightly negative when the last block ended before it.
+        let mut offset = begin - start;
+        let mut remaining = block_end - begin;
         // At most two passes per block unless the loop is shorter than a block.
         for _ in 0..8 {
             if remaining <= 0.0 {
                 break;
             }
             let span = remaining.min(end - from);
-            let (lo, hi) = (from.ceil() as u32, (from + span).ceil() as u32);
+            // Note-offs sit at the loop end tick. Include it when the pass reaches the end, since a
+            // block that ends exactly there never wraps and so never sends the wrap's all-off.
+            let hi = if from + span >= end {
+                sched.end + 1
+            } else {
+                (from + span).ceil() as u32
+            };
+            let lo = from.ceil() as u32;
             // On a jump, start mid-note is skipped: only onsets inside the block play.
             for ev in &sched.events[schedule::range(&sched.events, lo, hi)] {
                 let timing = ((offset + (ev.tick as f64 - from)) / b.ticks_per_sample) as u32;
@@ -561,7 +571,52 @@ mod tests {
         let mut p = Player::default();
         run(&mut p, &s, 0.0, 0.5, 959, true);
         let out = run(&mut p, &s, 480.2, 0.5, 100, true);
-        assert_eq!(out, vec![(1, 60, 0), (1, 60, 90)]);
+        assert_eq!(out, vec![(0, 60, 0), (0, 60, 90)]);
+    }
+
+    #[test]
+    fn timing_follows_host_clock_without_drift() {
+        // Host clock runs 0.1% fast against the sample count; events must stay on the host grid.
+        let (mut p, s) = (Player::default(), sched());
+        let mut pos = 0.0;
+        let mut hits = vec![];
+        for _ in 0..2000 {
+            // Note-offs count too: a false jump would release held notes off the grid.
+            for (t, _, _) in run(&mut p, &s, pos, 1.0, 64, true) {
+                hits.push(pos + t as f64);
+            }
+            pos += 64.0 * 1.001;
+        }
+        assert!(hits.len() > 100);
+        for h in hits {
+            let off = h % 480.0;
+            assert!(off.min(480.0 - off) < 2.0, "event at {h} drifted {off}");
+        }
+    }
+
+    #[test]
+    fn block_ending_on_loop_end_releases_last_notes() {
+        let ev = |tick, pitch, velocity| Event {
+            tick,
+            pitch,
+            velocity,
+        };
+        let s = Sched {
+            events: vec![
+                ev(0, 64, 90),
+                ev(960, 64, 0),
+                ev(960, 60, 90),
+                ev(1920, 60, 0),
+            ],
+            end: BAR,
+        };
+        let mut p = Player::default();
+        run(&mut p, &s, 0.0, 1.0, 960, true);
+        assert_eq!(
+            run(&mut p, &s, 960.0, 1.0, 960, true),
+            vec![(0, 64, 0), (0, 60, 90), (959, 60, 0)]
+        );
+        assert_eq!(run(&mut p, &s, 1920.0, 1.0, 960, true), vec![(0, 64, 90)]);
     }
 
     #[test]
