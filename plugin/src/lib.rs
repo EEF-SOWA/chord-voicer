@@ -303,6 +303,12 @@ impl Player {
         if jumped || b.sched_changed {
             self.all_off(0, send);
         }
+        // Host positions jitter by fractions of a tick; continuing from the last block's end keeps
+        // an event on a tick boundary from playing twice or not at all.
+        let start = match self.expected {
+            Some(e) if !jumped => e,
+            _ => start,
+        };
         let len = b.ticks_per_sample * b.samples as f64;
         self.expected = Some(start + len);
         let end = sched.end.max(1) as f64;
@@ -542,6 +548,20 @@ mod tests {
         assert!(plugin.output.update());
         assert_eq!(plugin.output.peek_output_buffer().events, want);
         assert!(plugin.shared.loaded.load(Relaxed));
+    }
+
+    #[test]
+    fn sub_tick_host_jitter_neither_repeats_nor_drops_events() {
+        let s = sched();
+        // Block ends past tick 480; the host then reports a start just before it.
+        let mut p = Player::default();
+        run(&mut p, &s, 0.0, 0.5, 961, true);
+        assert!(run(&mut p, &s, 479.9, 0.5, 100, true).is_empty());
+        // Block ends before tick 480; the host then reports a start just after it.
+        let mut p = Player::default();
+        run(&mut p, &s, 0.0, 0.5, 959, true);
+        let out = run(&mut p, &s, 480.2, 0.5, 100, true);
+        assert_eq!(out, vec![(1, 60, 0), (1, 60, 90)]);
     }
 
     #[test]
