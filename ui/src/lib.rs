@@ -70,6 +70,15 @@ pub struct Editor {
     sugg: Option<(Key, Style, Option<String>, Vec<String>)>,
 }
 
+/// Editors shorter than this use lower control rows, so the roll keeps its share.
+const COMPACT_BELOW: f32 = 640.0;
+
+/// Splits the height below the chord lane into roll and velocity lane; the roll gets priority.
+fn lane_heights(free: f32) -> (f32, f32) {
+    let vel = if free < 300.0 { 40.0 } else { 64.0 };
+    ((free - vel).max(96.0), vel)
+}
+
 impl Editor {
     pub fn new(project: Project) -> Self {
         Self {
@@ -105,14 +114,19 @@ impl Editor {
         self.edit_keys(ui, &mut out);
         // The hosts hand over a bare root ui, so the editor paints its own background and margin.
         egui::Frame::central_panel(ui.style()).show(ui, |ui| {
+            ui.set_min_size(ui.available_size());
+            if ui.available_height() < COMPACT_BELOW {
+                ui.spacing_mut().interact_size.y = 28.0;
+                ui.spacing_mut().button_padding.x = 8.0;
+            }
             self.toolbar(ui, &mut out);
             self.chart_rows(ui, &mut out);
-            self.roll_tools(ui);
+            self.roll_tools(ui, &mut out);
             self.chord_lane(ui, &mut out);
-            let gap = ui.spacing().item_spacing.y;
-            let roll_h = (ui.available_height() - roll::VEL_H - 2.0 * gap).max(120.0);
+            let free = ui.available_height() - ui.spacing().item_spacing.y;
+            let (roll_h, vel_h) = lane_heights(free);
             self.roll_area(ui, &mut out, roll_h);
-            self.velocity_lane(ui, &mut out);
+            self.velocity_lane(ui, &mut out, vel_h);
         });
         out
     }
@@ -135,6 +149,7 @@ impl Editor {
         };
         if moved {
             self.chart_errors.clear();
+            self.alts = None;
             out.push(Action::NotesChanged);
         }
     }
@@ -146,5 +161,46 @@ impl Editor {
         }
         let ids: HashSet<u64> = self.project.notes.iter().map(|n| n.id).collect();
         self.sel.retain(|id| ids.contains(id));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn roll_keeps_priority_over_the_velocity_lane() {
+        assert_eq!(lane_heights(500.0), (436.0, 64.0));
+        assert_eq!(lane_heights(200.0), (160.0, 40.0));
+        assert_eq!(lane_heights(50.0), (96.0, 40.0));
+    }
+
+    /// Default app and plugin windows and the plugin's minimum size.
+    #[test]
+    fn editor_fits_its_windows() {
+        for (w, h, app) in [
+            (1280.0, 820.0, true),
+            (1200.0, 760.0, false),
+            (800.0, 500.0, false),
+        ] {
+            let mut editor = Editor::new(Project::new());
+            editor.song_import = app;
+            editor.sounds = app.then(|| vec!["Built-in".into()]);
+            let ctx = egui::Context::default();
+            let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(w, h));
+            for _ in 0..3 {
+                let input = egui::RawInput {
+                    screen_rect: Some(screen),
+                    ..Default::default()
+                };
+                let mut used = egui::Rect::NOTHING;
+                let out = ctx.run_ui(input, |ui| {
+                    editor.show(ui);
+                    used = ui.min_rect();
+                });
+                out.drop_without_applying_deltas();
+                assert!(screen.expand(0.5).contains_rect(used), "{w}x{h}: {used:?}");
+            }
+        }
     }
 }

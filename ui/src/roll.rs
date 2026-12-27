@@ -1,5 +1,8 @@
 //! Piano roll, chord lane and velocity lane. A tick maps to x as origin.x + tick * zoom / PPQ.
-use std::collections::{HashMap, HashSet};
+use std::{
+    collections::{HashMap, HashSet},
+    sync::Arc,
+};
 
 use chord_voicer_core::{
     Note, PPQ, Project, chord,
@@ -7,35 +10,35 @@ use chord_voicer_core::{
     voicing::{self, Voicing},
 };
 use egui::{
-    Align2, Color32, FontId, Key, Painter, Pos2, Rect, Response, ScrollArea, Sense, Slider, Stroke,
-    StrokeKind, Ui, Vec2, pos2,
+    Align2, Color32, CursorIcon, FontId, Galley, Key, Painter, Pos2, Rect, Response, ScrollArea,
+    Sense, Slider, Stroke, StrokeKind, Ui, Vec2, pos2,
     scroll_area::{ScrollBarVisibility, ScrollSource},
+    text::{LayoutJob, TextWrapping},
     vec2,
 };
 
 use crate::{
     Action, Editor,
-    theme::{self, MUTED, TEXT},
+    theme::{self, CELL, CELL_HOVER, CELL_NOTES, MUTED, TEXT},
 };
 
 /// Lowest and highest MIDI pitch on the roll.
 const LOW: u8 = 24;
 const HIGH: u8 = 96;
-pub(crate) const VEL_H: f32 = 64.0;
 const KEY_W: f32 = 48.0;
-const LANE_H: f32 = 26.0;
+const LANE_H: f32 = 44.0;
 /// Pixels from a note's right edge that start a resize.
 const EDGE_PX: f32 = 6.0;
 /// Pixels a velocity bar can be grabbed from.
 const GRAB_PX: f32 = 5.0;
+/// Width of a velocity bar, which starts at its note's x.
+const VEL_BAR: f32 = 4.0;
 
 const BG: Color32 = Color32::from_rgb(19, 27, 44);
 const BLACK_ROW: Color32 = Color32::from_rgb(14, 21, 36);
 const GRID: Color32 = Color32::from_rgb(33, 43, 62);
 const BAR_LINE: Color32 = Color32::from_rgb(64, 78, 104);
 const LANE_BG: Color32 = theme::CARD;
-const CELL: Color32 = Color32::from_rgb(46, 38, 92);
-const CELL_HOVER: Color32 = Color32::from_rgb(70, 54, 140);
 const KEY_WHITE: Color32 = Color32::from_rgb(203, 213, 225);
 const KEY_BLACK: Color32 = Color32::from_rgb(30, 41, 59);
 const KEY_LABEL: Color32 = Color32::from_rgb(51, 65, 85);
@@ -48,6 +51,8 @@ pub(crate) struct View {
     row_h: f32,
     grid: u32,
     scroll: Vec2,
+    /// False until the first frame has scrolled to the notes.
+    placed: bool,
     drag: Drag,
     clip: Vec<Note>,
 }
@@ -55,10 +60,11 @@ pub(crate) struct View {
 impl Default for View {
     fn default() -> Self {
         Self {
-            zoom: 120.0,
+            zoom: 72.0,
             row_h: 12.0,
             grid: PPQ / 4,
-            scroll: vec2(0.0, (HIGH - 79) as f32 * 12.0),
+            scroll: Vec2::ZERO,
+            placed: false,
             drag: Drag::None,
             clip: Vec::new(),
         }
@@ -175,6 +181,25 @@ fn note_color(n: &Note) -> Color32 {
     Color32::from_rgb((r * k) as u8, (g * k) as u8, (b * k) as u8)
 }
 
+/// Vertical scroll that centers the notes, or C3 to C5 without any, in a roll view of this height.
+/// A range too tall for the view starts at its top note, because the middle can be an empty gap above the bass.
+fn first_scroll(notes: &[Note], row_h: f32, height: f32) -> f32 {
+    let pitches = || notes.iter().map(|n| n.pitch.clamp(LOW, HIGH));
+    let (lo, hi) = pitches().min().zip(pitches().max()).unwrap_or((48, 72));
+    let middle = (HIGH - hi + HIGH - lo + 1) as f32 / 2.0 * row_h;
+    let content_h = (HIGH - LOW + 1) as f32 * row_h;
+    let top = (HIGH - hi) as f32 * row_h - row_h;
+    top.min(middle - height / 2.0)
+        .clamp(0.0, (content_h - height).max(0.0))
+}
+
+/// One line of text cut with an ellipsis at width.
+fn elided(p: &Painter, text: String, size: f32, color: Color32, width: f32) -> Arc<Galley> {
+    let mut job = LayoutJob::simple_singleline(text, FontId::proportional(size), color);
+    job.wrap = TextWrapping::truncate_at_width(width.max(0.0));
+    p.layout_job(job)
+}
+
 fn voicing_text(v: &Voicing, symbol: &str) -> String {
     let name = |p: u8| chord::parse(symbol).map_or_else(|_| note_name(p), |c| c.spell_pitch(p));
     let upper: Vec<String> = v.upper.iter().map(|&p| name(p)).collect();
@@ -203,25 +228,40 @@ fn alternatives_for(project: &Project, i: usize) -> Vec<Voicing> {
     voicing::alternatives(&chord, project.preset, prev.as_ref(), next.as_ref(), 8)
 }
 
+/// Lane label column over the piano keys; it stays put while the lane scrolls.
+fn gutter_rect(lane: Rect, scroll_x: f32) -> Rect {
+    Rect::from_min_size(lane.min + vec2(scroll_x, 0.0), vec2(KEY_W, lane.height()))
+}
+
+fn paint_gutter(p: &Painter, r: Rect, label: &str) {
+    p.rect_filled(r, 0.0, LANE_BG);
+    p.text(
+        r.left_center() + vec2(4.0, 0.0),
+        Align2::LEFT_CENTER,
+        label,
+        FontId::proportional(11.0),
+        MUTED,
+    );
+}
+
 fn paint_keys(p: &Painter, keys: Rect, geo: &Geo) {
     for pitch in LOW..=HIGH {
         let r = Rect::from_min_size(pos2(keys.min.x, geo.y(pitch)), vec2(KEY_W, geo.row_h));
-        p.rect_filled(
-            r,
-            0.0,
-            if is_black(pitch) {
-                KEY_BLACK
-            } else {
-                KEY_WHITE
-            },
-        );
+        p.rect_filled(r, 0.0, KEY_WHITE);
+        if is_black(pitch) {
+            let key = r.with_max_x(r.min.x + KEY_W * 0.6);
+            p.rect_filled(key, 0.0, KEY_BLACK);
+            p.hline(key.max.x..=r.max.x, r.center().y, Stroke::new(1.0, MUTED));
+        } else if matches!(pitch % 12, 4 | 11) {
+            p.hline(r.x_range(), r.min.y, Stroke::new(1.0, MUTED));
+        }
         if pitch % 12 == 0 {
             let label = format!("C{}", pitch as i32 / 12 - 1);
             p.text(
                 r.right_center() - vec2(4.0, 0.0),
                 Align2::RIGHT_CENTER,
                 label,
-                FontId::proportional(10.0),
+                FontId::proportional(11.0),
                 KEY_LABEL,
             );
         }
@@ -233,11 +273,13 @@ fn paint_keys(p: &Painter, keys: Rect, geo: &Geo) {
 }
 
 impl Editor {
-    /// Snap, zoom and row height controls above the roll, with the selection on the right.
-    pub(crate) fn roll_tools(&mut self, ui: &mut Ui) {
+    /// Undo, snap, zoom and row height controls above the roll, with the selection on the right.
+    pub(crate) fn roll_tools(&mut self, ui: &mut Ui, out: &mut Vec<Action>) {
         let status = self.selection_text();
-        let view = &mut self.view;
         ui.horizontal(|ui| {
+            self.history_buttons(ui, out);
+            ui.separator();
+            let view = &mut self.view;
             ui.label(egui::RichText::new("Snap").color(MUTED));
             egui::ComboBox::from_id_salt("snap")
                 .width(64.0)
@@ -257,7 +299,7 @@ impl Editor {
             ui.label(egui::RichText::new("Rows").color(MUTED));
             ui.add(Slider::new(&mut view.row_h, 6.0..=24.0).show_value(false));
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                ui.label(egui::RichText::new(status).color(MUTED));
+                ui.add(egui::Label::new(egui::RichText::new(status).color(MUTED)).truncate());
             });
         });
     }
@@ -266,37 +308,42 @@ impl Editor {
         let (zoom, row_h) = (self.view.zoom, self.view.row_h);
         let width = self.content_width(ui);
         let content_h = (HIGH - LOW + 1) as f32 * row_h;
-        let scroll = self.view.scroll;
-        ScrollArea::both()
+        let mut area = ScrollArea::both()
             .id_salt("roll")
-            .scroll_offset(scroll)
             .max_height(height)
-            .auto_shrink([false, false])
-            .show_viewport(ui, |ui, vp| {
-                let (rect, resp) =
-                    ui.allocate_exact_size(vec2(width, content_h), Sense::click_and_drag());
-                self.view.scroll = vp.min.to_vec2();
-                let geo = Geo {
-                    origin: rect.min + vec2(KEY_W, 0.0),
-                    zoom,
-                    row_h,
-                };
-                let keys = Rect::from_min_size(
-                    pos2(rect.min.x + vp.min.x, rect.min.y),
-                    vec2(KEY_W, content_h),
-                );
-                let painter = ui.painter_at(rect);
-                self.paint_roll(&painter, &geo, rect, vp);
-                self.roll_input(ui, &resp, &geo, keys, out);
-                if let (Drag::Select { from, .. }, Some(cur)) =
-                    (&self.view.drag, resp.interact_pointer_pos())
-                {
-                    let r = Rect::from_two_pos(*from, cur);
-                    painter.rect_filled(r, 0.0, Color32::from_rgba_unmultiplied(120, 180, 255, 40));
-                    painter.rect_stroke(r, 0.0, Stroke::new(1.0, SELECT_EDGE), StrokeKind::Inside);
-                }
-                paint_keys(&painter, keys, &geo);
-            });
+            .auto_shrink([false, false]);
+        if !self.view.placed {
+            self.view.placed = true;
+            let initial_y = first_scroll(&self.project.notes, row_h, height);
+            self.view.scroll.y = initial_y;
+            area = area.vertical_scroll_offset(initial_y);
+        }
+        let scroll_out = area.show_viewport(ui, |ui, vp| {
+            let (rect, resp) =
+                ui.allocate_exact_size(vec2(width, content_h), Sense::click_and_drag());
+            let geo = Geo {
+                origin: rect.min + vec2(KEY_W, 0.0),
+                zoom,
+                row_h,
+            };
+            let keys = Rect::from_min_size(
+                pos2(rect.min.x + vp.min.x, rect.min.y),
+                vec2(KEY_W, content_h),
+            );
+            let painter = ui.painter_at(rect);
+            self.paint_roll(&painter, &geo, rect, vp);
+            self.roll_input(ui, &resp, &geo, keys, out);
+            self.hover_note(ui, &painter, &resp, &geo, keys);
+            if let (Drag::Select { from, .. }, Some(cur)) =
+                (&self.view.drag, resp.interact_pointer_pos())
+            {
+                let r = Rect::from_two_pos(*from, cur);
+                painter.rect_filled(r, 0.0, theme::PRIMARY.gamma_multiply(0.2));
+                painter.rect_stroke(r, 0.0, Stroke::new(1.0, SELECT_EDGE), StrokeKind::Inside);
+            }
+            paint_keys(&painter, keys, &geo);
+        });
+        self.view.scroll = scroll_out.state.clamped_offset();
     }
 
     pub(crate) fn chord_lane(&mut self, ui: &mut Ui, out: &mut Vec<Action>) {
@@ -319,41 +366,33 @@ impl Editor {
                 };
                 let painter = ui.painter_at(rect);
                 painter.rect_filled(rect, 0.0, LANE_BG);
-                painter.text(
-                    pos2(rect.min.x + scroll_x + 6.0, rect.center().y),
-                    Align2::LEFT_CENTER,
-                    "Chord",
-                    FontId::proportional(11.0),
-                    MUTED,
-                );
-                let cells: Vec<(usize, Rect, String)> = self
+                let gutter = gutter_rect(rect, scroll_x);
+                // Cells end at the gutter, so scrolled chords never sit under its label.
+                let shown =
+                    Rect::from_min_max(gutter.right_top(), rect.max).intersect(ui.clip_rect());
+                let cells: Vec<(usize, Rect, String, bool)> = self
                     .project
                     .chart
                     .iter()
                     .enumerate()
-                    .map(|(i, s)| {
+                    .filter_map(|(i, s)| {
                         let x0 = geo.x(s.start);
                         let x1 = geo.x(s.start + s.len);
-                        (
-                            i,
-                            Rect::from_min_max(
-                                pos2(x0 + 1.0, rect.min.y + 2.0),
-                                pos2(x1 - 1.0, rect.max.y - 2.0),
-                            ),
-                            s.symbol.clone(),
+                        let cell = Rect::from_min_max(
+                            pos2(x0 + 1.0, rect.min.y + 2.0),
+                            pos2(x1 - 1.0, rect.max.y - 2.0),
                         )
+                        .intersect(shown);
+                        let now = self
+                            .playhead
+                            .is_some_and(|t| (s.start..s.start + s.len).contains(&t));
+                        cell.is_positive().then(|| (i, cell, s.symbol.clone(), now))
                     })
                     .collect();
-                for (i, cell, symbol) in cells {
+                for (i, cell, symbol, now) in cells {
                     let resp = ui.interact(cell, ui.scope_id().with(("chord", i)), Sense::click());
-                    painter.rect_filled(cell, 3.0, if resp.hovered() { CELL_HOVER } else { CELL });
-                    painter.text(
-                        cell.left_center() + vec2(6.0, 0.0),
-                        Align2::LEFT_CENTER,
-                        symbol,
-                        FontId::proportional(12.0),
-                        TEXT,
-                    );
+                    let popup = egui::Popup::from_toggle_button_response(&resp);
+                    self.paint_cell(&painter, cell, i, symbol, now, &resp, popup.is_open());
                     if resp.clicked() {
                         let alts = alternatives_for(&self.project, i);
                         self.alts = Some((i, alts));
@@ -361,7 +400,9 @@ impl Editor {
                             out.push(Action::Audition(audition_pitches(&v)));
                         }
                     }
-                    let _ = egui::Popup::from_toggle_button_response(&resp).show(|ui| {
+                    let _ = popup.show(|ui| {
+                        ui.spacing_mut().item_spacing.y = 4.0;
+                        ui.spacing_mut().interact_size.y = 28.0;
                         if let Ok(c) = chord::parse(&self.project.chart[i].symbol) {
                             ui.label("Bass (inversion)");
                             ui.horizontal(|ui| {
@@ -404,22 +445,32 @@ impl Editor {
                             });
                         }
                         ui.separator();
-                        ui.label("Voicings");
+                        ui.label("Voicings (bass | upper)");
+                        if self.alts.as_ref().is_none_or(|(j, _)| *j != i) {
+                            self.alts = Some((i, alternatives_for(&self.project, i)));
+                        }
                         if let Some((j, alts)) = &self.alts
                             && *j == i
                         {
-                            for v in alts {
-                                if ui
-                                    .button(voicing_text(v, &self.project.chart[i].symbol))
-                                    .clicked()
-                                {
-                                    chosen = Some((i, v.clone()));
-                                    ui.close();
+                            let symbol = &self.project.chart[i].symbol;
+                            let current = self.project.current_voicing(i);
+                            egui::Grid::new("voicings").show(ui, |ui| {
+                                for (n, v) in alts.iter().enumerate() {
+                                    let on = current.as_ref() == Some(v);
+                                    let button = egui::Button::new(voicing_text(v, symbol));
+                                    if ui.add(button.selected(on)).clicked() {
+                                        chosen = Some((i, v.clone()));
+                                        ui.close();
+                                    }
+                                    if n % 2 == 1 {
+                                        ui.end_row();
+                                    }
                                 }
-                            }
+                            });
                         }
                     });
                 }
+                paint_gutter(&painter, gutter, "Chords");
             });
         if let Some((i, v)) = chosen {
             self.history.push(&self.project);
@@ -427,7 +478,9 @@ impl Editor {
             out.push(Action::NotesChanged);
             out.push(Action::Audition(audition_pitches(&v)));
         }
-        if let Some((i, symbol)) = new_symbol {
+        if let Some((i, symbol)) = new_symbol
+            && chord::parse(&symbol).is_ok()
+        {
             self.history.push(&self.project);
             if self.project.set_slot_symbol(i, &symbol).is_ok() {
                 self.alts = Some((i, alternatives_for(&self.project, i)));
@@ -439,7 +492,55 @@ impl Editor {
         }
     }
 
-    pub(crate) fn velocity_lane(&mut self, ui: &mut Ui, out: &mut Vec<Action>) {
+    /// Symbol over its voiced notes; the notes are left out when they do not fit.
+    #[allow(clippy::too_many_arguments)]
+    fn paint_cell(
+        &self,
+        p: &Painter,
+        cell: Rect,
+        i: usize,
+        symbol: String,
+        now: bool,
+        resp: &Response,
+        open: bool,
+    ) {
+        let lit = now || open || resp.hovered();
+        p.rect_filled(cell, 4.0, if lit { CELL_HOVER } else { CELL });
+        let width = cell.width() - 16.0;
+        if width > 0.0 {
+            let cp = p.with_clip_rect(cell);
+            let parsed = chord::parse(&symbol);
+            let notes = match &parsed {
+                Ok(_) => self
+                    .project
+                    .current_voicing(i)
+                    .map(|v| elided(&cp, voicing_text(&v, &symbol), 11.0, CELL_NOTES, width))
+                    .filter(|g| !g.elided),
+                Err(_) => None,
+            };
+            let color = if parsed.is_ok() { TEXT } else { theme::ERROR };
+            let title = elided(&cp, symbol, 16.0, color, width);
+            let notes_h = notes.as_ref().map_or(0.0, |g| g.size().y);
+            let at = pos2(
+                cell.min.x + 8.0,
+                cell.center().y - (title.size().y + notes_h) / 2.0,
+            );
+            let below = at + vec2(0.0, title.size().y);
+            cp.galley(at, title, color);
+            if let Some(g) = notes {
+                cp.galley(below, g, CELL_NOTES);
+            }
+        }
+        if now {
+            let bar = cell.with_min_y(cell.max.y - 2.0);
+            p.rect_filled(bar, 0.0, PLAYHEAD);
+        }
+        if open || resp.has_focus() {
+            p.rect_stroke(cell, 4.0, Stroke::new(1.5, SELECT_EDGE), StrokeKind::Inside);
+        }
+    }
+
+    pub(crate) fn velocity_lane(&mut self, ui: &mut Ui, out: &mut Vec<Action>, height: f32) {
         let (zoom, row_h) = (self.view.zoom, self.view.row_h);
         let width = self.content_width(ui);
         let scroll_x = self.view.scroll.x;
@@ -450,7 +551,7 @@ impl Editor {
             .horizontal_scroll_offset(scroll_x)
             .show(ui, |ui| {
                 let (rect, resp) =
-                    ui.allocate_exact_size(vec2(width, VEL_H), Sense::click_and_drag());
+                    ui.allocate_exact_size(vec2(width, height), Sense::click_and_drag());
                 let geo = Geo {
                     origin: rect.min + vec2(KEY_W, 0.0),
                     zoom,
@@ -458,14 +559,9 @@ impl Editor {
                 };
                 let painter = ui.painter_at(rect);
                 painter.rect_filled(rect, 0.0, LANE_BG);
-                painter.text(
-                    pos2(rect.min.x + scroll_x + 6.0, rect.min.y + 4.0),
-                    Align2::LEFT_TOP,
-                    "Vel",
-                    FontId::proportional(11.0),
-                    MUTED,
-                );
                 let bottom = rect.max.y - 3.0;
+                let span = height - 6.0;
+                painter.hline(rect.x_range(), bottom - span / 2.0, Stroke::new(1.0, GRID));
                 let (sel, rest): (Vec<_>, Vec<_>) = self
                     .project
                     .notes
@@ -473,19 +569,21 @@ impl Editor {
                     .partition(|n| self.sel.contains(&n.id));
                 for n in rest.into_iter().chain(sel) {
                     let x = geo.x(n.start);
-                    let h = (VEL_H - 6.0) * n.velocity as f32 / 127.0;
+                    let h = span * n.velocity as f32 / 127.0;
                     let color = if self.sel.contains(&n.id) {
                         Color32::WHITE
                     } else {
                         note_color(n)
                     };
                     painter.rect_filled(
-                        Rect::from_min_max(pos2(x - 2.0, bottom - h), pos2(x + 2.0, bottom)),
+                        Rect::from_min_max(pos2(x, bottom - h), pos2(x + VEL_BAR, bottom)),
                         1.0,
                         color,
                     );
                 }
-                self.velocity_input(ui, &resp, &geo, bottom, out);
+                let gutter = gutter_rect(rect, scroll_x);
+                self.velocity_input(ui, &resp, &geo, gutter, out);
+                paint_gutter(&painter, gutter, "Velocity");
             });
     }
 
@@ -615,22 +713,47 @@ impl Editor {
         }
     }
 
+    /// Outlines the note under the pointer and shows whether a drag would move or resize it.
+    fn hover_note(&self, ui: &Ui, p: &Painter, resp: &Response, geo: &Geo, keys: Rect) {
+        let icon = match self.view.drag {
+            Drag::Move { .. } => CursorIcon::Grabbing,
+            Drag::Resize { .. } => CursorIcon::ResizeHorizontal,
+            _ => {
+                let Some(pos) = resp.hover_pos().filter(|pos| !keys.contains(*pos)) else {
+                    return;
+                };
+                let Some(i) = self.note_at(pos, geo) else {
+                    return;
+                };
+                let r = geo.note_rect(&self.project.notes[i]);
+                p.rect_stroke(r, 2.0, Stroke::new(1.0, TEXT), StrokeKind::Inside);
+                if pos.x >= r.max.x - EDGE_PX {
+                    CursorIcon::ResizeHorizontal
+                } else {
+                    CursorIcon::Grab
+                }
+            }
+        };
+        ui.ctx().set_cursor_icon(icon);
+    }
+
     fn velocity_input(
         &mut self,
         ui: &Ui,
         resp: &Response,
         geo: &Geo,
-        bottom: f32,
+        gutter: Rect,
         out: &mut Vec<Action>,
     ) {
         if resp.drag_started()
             && let Some(from) = ui.input(|i| i.pointer.press_origin())
+            && !gutter.contains(from)
         {
             let hit = self
                 .project
                 .notes
                 .iter()
-                .map(|n| ((geo.x(n.start) - from.x).abs(), n.id))
+                .map(|n| ((geo.x(n.start) + VEL_BAR / 2.0 - from.x).abs(), n.id))
                 .filter(|(d, _)| *d <= GRAB_PX)
                 // Chord notes share one x; the selected note wins so stacked bars stay editable.
                 .map(|(d, id)| (d + if self.sel.contains(&id) { 0.0 } else { GRAB_PX }, id))
@@ -647,7 +770,7 @@ impl Editor {
             }
         }
         if let (Drag::Vel { ids }, Some(cur)) = (&self.view.drag, resp.interact_pointer_pos()) {
-            let v = velocity_at(cur.y, bottom, VEL_H - 6.0);
+            let v = velocity_at(cur.y, gutter.max.y - 3.0, gutter.height() - 6.0);
             for n in self
                 .project
                 .notes
@@ -924,10 +1047,85 @@ mod tests {
     }
 
     #[test]
+    fn first_view_shows_the_notes() {
+        let content = (HIGH - LOW + 1) as f32 * 12.0;
+        assert_eq!(first_scroll(&[], 12.0, content), 0.0);
+        // One note in a view of 20 rows leaves the note's row in the middle.
+        let y = first_scroll(&[note(1, 60, 0, PPQ)], 12.0, 240.0);
+        assert_eq!(y, (HIGH - 60) as f32 * 12.0 + 6.0 - 120.0);
+        // Bass and upper voices more than 20 rows apart: the top voice is one row down.
+        let far = [note(1, 36, 0, PPQ), note(2, 72, 0, PPQ)];
+        assert_eq!(
+            first_scroll(&far, 12.0, 240.0),
+            (HIGH - 72) as f32 * 12.0 - 12.0
+        );
+        // Notes off the roll clamp to its edges.
+        assert_eq!(first_scroll(&[note(1, 127, 0, PPQ)], 12.0, 240.0), 0.0);
+        let low = first_scroll(&[note(1, 0, 0, PPQ)], 12.0, 240.0);
+        assert_eq!(low, content - 240.0);
+    }
+
+    #[test]
     fn transpose_stays_in_roll_range() {
         assert!(can_shift([24, 60], 0));
         assert!(!can_shift([24, 60], -1));
         assert!(can_shift([60], 36));
         assert!(!can_shift([60], 37));
+    }
+
+    #[test]
+    fn roll_scrolls_on_mouse_wheel_and_undo_clears_alts() {
+        let mut ed = crate::Editor::new(Project::new());
+        let ctx = egui::Context::default();
+        let rect = Rect::from_min_size(pos2(0.0, 0.0), vec2(900.0, 600.0));
+        let mut t = 0.0_f64;
+        let mut run_frame = |ed: &mut crate::Editor, events: Vec<egui::Event>| {
+            t += 0.05;
+            let mut input = egui::RawInput {
+                screen_rect: Some(rect),
+                events,
+                ..Default::default()
+            };
+            input.time = Some(t);
+            let mut full = ctx.run_ui(input, |ui| {
+                let _ = ed.show(ui);
+            });
+            full.textures_delta.clear();
+        };
+        // Frame 1 places initial scroll on the notes.
+        run_frame(&mut ed, vec![]);
+        let initial = ed.view.scroll;
+        assert!(ed.view.placed);
+        // Frame 2 hovers over the roll area; Frame 3 scrolls down-right.
+        let over_roll = pos2(450.0, 360.0);
+        run_frame(&mut ed, vec![egui::Event::PointerMoved(over_roll)]);
+        run_frame(
+            &mut ed,
+            vec![egui::Event::MouseWheel {
+                unit: egui::MouseWheelUnit::Point,
+                delta: vec2(-80.0, -120.0),
+                modifiers: egui::Modifiers::NONE,
+                phase: egui::TouchPhase::Move,
+                source: egui::MouseWheelSource::Trackpad,
+            }],
+        );
+        run_frame(&mut ed, vec![]);
+        assert!(
+            ed.view.scroll.y > initial.y + 10.0,
+            "expected vertical scroll to advance: initial={initial:?}, now={:?}",
+            ed.view.scroll
+        );
+        assert!(
+            ed.view.scroll.x > initial.x + 10.0,
+            "expected horizontal scroll to advance: initial={initial:?}, now={:?}",
+            ed.view.scroll
+        );
+        // Undo invalidates cached voicing alternatives.
+        ed.alts = Some((0, alternatives_for(&ed.project, 0)));
+        ed.history.push(&ed.project);
+        ed.project.notes.clear();
+        let mut actions = Vec::new();
+        ed.history_step(false, &mut actions);
+        assert!(ed.alts.is_none());
     }
 }

@@ -61,6 +61,7 @@ impl Editor {
 
             let mut key = None;
             ComboBox::from_id_salt("key")
+                .width(84.0)
                 .selected_text(self.project.key.label())
                 .show_ui(ui, |ui| {
                     for tonic in 0..12 {
@@ -80,26 +81,6 @@ impl Editor {
             if let Some(k) = key {
                 self.history.push(&self.project);
                 self.project.key = k;
-            }
-
-            let mut style = None;
-            ComboBox::from_id_salt("style")
-                .selected_text(style_label(self.project.style))
-                .show_ui(ui, |ui| {
-                    for s in [Style::Jazz, Style::Pop] {
-                        if ui
-                            .selectable_label(self.project.style == s, style_label(s))
-                            .clicked()
-                        {
-                            style = Some(s);
-                        }
-                    }
-                })
-                .response
-                .on_hover_text("Style for Generate and Next");
-            if let Some(s) = style {
-                self.history.push(&self.project);
-                self.project.style = s;
             }
 
             let mut preset = None;
@@ -130,13 +111,6 @@ impl Editor {
                 self.history.push(&self.project);
                 self.project.revoice_all();
                 out.push(Action::NotesChanged);
-            }
-            ui.separator();
-            if ui.button("Undo").on_hover_text("Cmd/Ctrl+Z").clicked() {
-                self.history_step(false, out);
-            }
-            if ui.button("Redo").on_hover_text("Shift+Cmd/Ctrl+Z").clicked() {
-                self.history_step(true, out);
             }
             ui.separator();
             if ui.button("Open").clicked() {
@@ -187,7 +161,7 @@ impl Editor {
         Frame::new()
             .fill(theme::CARD)
             .corner_radius(8)
-            .inner_margin(egui::Margin::symmetric(10, 8))
+            .inner_margin(egui::Margin::symmetric(12, 8))
             .show(ui, |ui| {
                 ui.set_width(ui.available_width());
                 self.song_row(ui, out);
@@ -205,6 +179,8 @@ impl Editor {
                 }
                 ui.add(
                     TextEdit::singleline(&mut self.url_buf)
+                        .min_size(egui::vec2(0.0, ui.spacing().interact_size.y))
+                        .align(egui::Align2::LEFT_CENTER)
                         .hint_text("or paste a link (YouTube, mp3 ...)")
                         .desired_width(280.0),
                 );
@@ -249,7 +225,11 @@ impl Editor {
                     }
                 }
                 if let Some(status) = &self.analysis_status {
-                    let color = if status.contains("failed") { ERROR } else { MUTED };
+                    let color = if status.contains("failed") {
+                        ERROR
+                    } else {
+                        MUTED
+                    };
                     ui.label(RichText::new(status).color(color));
                 }
             });
@@ -261,6 +241,8 @@ impl Editor {
             row_label(ui, "Chart");
             let r = ui.add(
                 TextEdit::singleline(&mut self.chart_buf)
+                    .min_size(egui::vec2(0.0, ui.spacing().interact_size.y))
+                    .align(egui::Align2::LEFT_CENTER)
                     .hint_text("Dm9 | G7 | Cmaj9, then Enter")
                     .desired_width(f32::INFINITY),
             );
@@ -284,8 +266,32 @@ impl Editor {
         let mut picked = None;
         ui.horizontal_wrapped(|ui| {
             row_label(ui, "Generate");
+            let mut style = None;
+            ComboBox::from_id_salt("style")
+                .width(72.0)
+                .selected_text(style_label(self.project.style))
+                .show_ui(ui, |ui| {
+                    for s in [Style::Jazz, Style::Pop] {
+                        if ui
+                            .selectable_label(self.project.style == s, style_label(s))
+                            .clicked()
+                        {
+                            style = Some(s);
+                        }
+                    }
+                })
+                .response
+                .on_hover_text("Style for Generate and Add next");
+            if let Some(s) = style {
+                self.history.push(&self.project);
+                self.project.style = s;
+            }
             ui.add(DragValue::new(&mut self.bars).range(1..=32).suffix(" bars"));
-            ui.add(DragValue::new(&mut self.seed).range(0..=9999).prefix("seed "));
+            ui.add(
+                DragValue::new(&mut self.seed)
+                    .range(0..=9999)
+                    .prefix("seed "),
+            );
             if ui.button("Generate").clicked() {
                 let text =
                     generate::generate(self.project.key, self.project.style, self.bars, self.seed)
@@ -295,7 +301,7 @@ impl Editor {
             ui.separator();
             ui.label(RichText::new("Add next").color(MUTED));
             for sym in &list {
-                let chip = Button::new(format!("+ {sym}")).corner_radius(12);
+                let chip = Button::new(format!("+ {sym}")).corner_radius(16);
                 if ui.add(chip).clicked() {
                     picked = Some(sym.clone());
                 }
@@ -366,6 +372,22 @@ impl Editor {
         }
     }
 
+    /// Undo and redo buttons, disabled while there is nothing to step to.
+    pub(crate) fn history_buttons(&mut self, ui: &mut Ui, out: &mut Vec<Action>) {
+        for (label, redo, on, keys) in [
+            ("Undo", false, self.history.can_undo(), "Cmd/Ctrl+Z"),
+            ("Redo", true, self.history.can_redo(), "Shift+Cmd/Ctrl+Z"),
+        ] {
+            if ui
+                .add_enabled(on, Button::new(label))
+                .on_hover_text(keys)
+                .clicked()
+            {
+                self.history_step(redo, out);
+            }
+        }
+    }
+
     /// The selection, or a hint while nothing is selected.
     pub(crate) fn selection_text(&self) -> String {
         let sel: Vec<&Note> = self
@@ -375,7 +397,7 @@ impl Editor {
             .filter(|n| self.sel.contains(&n.id))
             .collect();
         match sel.as_slice() {
-            [] => "Click a chord for voicings, drag to select notes".into(),
+            [] => "Click a chord for voicings, drag to select".into(),
             [n] => format!("{}, velocity {}", roll::note_name(n.pitch), n.velocity),
             _ => format!("{} notes selected", sel.len()),
         }

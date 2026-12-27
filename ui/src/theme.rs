@@ -7,6 +7,8 @@ const SURFACE: Color32 = Color32::from_rgb(30, 41, 59);
 pub(crate) const SURFACE_HOVER: Color32 = Color32::from_rgb(51, 65, 85);
 const FIELD: Color32 = Color32::from_rgb(11, 18, 34);
 const BORDER: Color32 = Color32::from_rgb(45, 55, 75);
+/// Outline of controls, at least 3:1 on the panels.
+const EDGE: Color32 = Color32::from_rgb(98, 112, 136);
 pub(crate) const TEXT: Color32 = Color32::from_rgb(226, 232, 240);
 pub(crate) const MUTED: Color32 = Color32::from_rgb(148, 163, 184);
 pub(crate) const PRIMARY: Color32 = Color32::from_rgb(139, 92, 246);
@@ -15,6 +17,10 @@ pub(crate) const ACCENT: Color32 = Color32::from_rgb(34, 197, 94);
 pub(crate) const ON_ACCENT: Color32 = Color32::from_rgb(15, 23, 42);
 pub(crate) const BASS: Color32 = Color32::from_rgb(245, 158, 11);
 pub(crate) const ERROR: Color32 = Color32::from_rgb(248, 113, 113);
+/// Chord lane cells and the voiced notes under each symbol.
+pub(crate) const CELL: Color32 = Color32::from_rgb(46, 38, 92);
+pub(crate) const CELL_HOVER: Color32 = Color32::from_rgb(70, 54, 140);
+pub(crate) const CELL_NOTES: Color32 = Color32::from_rgb(196, 190, 226);
 
 /// Applies the theme once per egui context; the host may follow the OS light/dark setting, so both get it.
 pub(crate) fn ensure(ctx: &egui::Context) {
@@ -36,9 +42,11 @@ pub(crate) fn ensure(ctx: &egui::Context) {
             }
         }
         let s = &mut style.spacing;
-        s.item_spacing = egui::vec2(8.0, 6.0);
-        s.button_padding = egui::vec2(10.0, 4.0);
-        s.interact_size.y = 24.0;
+        s.item_spacing = egui::vec2(8.0, 8.0);
+        s.button_padding = egui::vec2(12.0, 4.0);
+        s.interact_size.y = 32.0;
+        // The fade would tint the piano keys and the notes at the roll's edges.
+        s.scroll.fade.strength = 0.0;
 
         let mut v = egui::Visuals::dark();
         v.panel_fill = BG;
@@ -53,7 +61,7 @@ pub(crate) fn ensure(ctx: &egui::Context) {
         v.slider_trailing_fill = true;
         v.selection.bg_fill = PRIMARY_DEEP;
         v.selection.stroke = Stroke::new(1.0, Color32::from_rgb(221, 214, 254));
-        let radius = CornerRadius::same(6);
+        let radius = CornerRadius::same(4);
         let w = &mut v.widgets;
         w.noninteractive.bg_fill = CARD;
         w.noninteractive.weak_bg_fill = CARD;
@@ -61,7 +69,7 @@ pub(crate) fn ensure(ctx: &egui::Context) {
         w.noninteractive.fg_stroke = Stroke::new(1.0, TEXT);
         w.noninteractive.corner_radius = radius;
         for (state, fill, edge, text) in [
-            (&mut w.inactive, SURFACE, BORDER, TEXT),
+            (&mut w.inactive, SURFACE, EDGE, TEXT),
             (&mut w.hovered, SURFACE_HOVER, MUTED, Color32::WHITE),
             (&mut w.active, SURFACE_HOVER, PRIMARY, Color32::WHITE),
             (&mut w.open, SURFACE_HOVER, PRIMARY, Color32::WHITE),
@@ -75,4 +83,41 @@ pub(crate) fn ensure(ctx: &egui::Context) {
         }
         style.visuals = v;
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// WCAG contrast ratio of two opaque colors.
+    fn contrast(a: Color32, b: Color32) -> f32 {
+        let luminance = |c: Color32| {
+            let [r, g, b, _] = egui::Rgba::from(c).to_array();
+            0.2126 * r + 0.7152 * g + 0.0722 * b + 0.05
+        };
+        let (a, b) = (luminance(a), luminance(b));
+        a.max(b) / a.min(b)
+    }
+
+    #[test]
+    fn text_and_control_edges_are_legible() {
+        for (text, bg) in [
+            (TEXT, SURFACE),
+            (TEXT, SURFACE_HOVER),
+            (TEXT, CELL),
+            (TEXT, CELL_HOVER),
+            (MUTED, BG),
+            (MUTED, CARD),
+            (CELL_NOTES, CELL),
+            (CELL_NOTES, CELL_HOVER),
+            (ERROR, CARD),
+            (ON_ACCENT, ACCENT),
+            (Color32::WHITE, PRIMARY_DEEP),
+        ] {
+            assert!(contrast(text, bg) >= 4.5, "{text:?} on {bg:?}");
+        }
+        for (edge, bg) in [(EDGE, BG), (EDGE, CARD), (PRIMARY, BG), (PRIMARY, CARD)] {
+            assert!(contrast(edge, bg) >= 3.0, "{edge:?} on {bg:?}");
+        }
+    }
 }

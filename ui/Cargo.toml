@@ -7,3 +7,7 @@ license.workspace = true
 [dependencies]
 chord_voicer_core = { path = "../core" }
 egui.workspace = true
+
+[dev-dependencies]
+egui = { workspace = true, features = ["default_fonts"] }
+png = "0.18"
