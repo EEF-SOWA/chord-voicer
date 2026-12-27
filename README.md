@@ -129,4 +129,4 @@ Checked for the current editor on macOS arm64 and Linux x86_64 (2026-12-27):
 
 ## License
 
-GPL-3.0-or-later, as declared in `Cargo.toml`.
+Licensed under the GNU General Public License v3.0 or later (`GPL-3.0-or-later`); see [LICENSE](LICENSE) (also declared in `Cargo.toml`).

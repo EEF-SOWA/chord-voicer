@@ -129,4 +129,4 @@ cargo run -p chord_voicer_ui --example snapshot -- docs/chord-voicer-ui.png 1280
 
 ## 라이선스
 
-`Cargo.toml`에 선언된 대로 GPL-3.0-or-later 라이선스가 적용됩니다.
+GNU General Public License v3.0 이상(`GPL-3.0-or-later`) 라이선스를 따릅니다([LICENSE](LICENSE) 참고, `Cargo.toml`에도 명시).
