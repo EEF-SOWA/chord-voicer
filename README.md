@@ -1,5 +1,7 @@
 # Chord Voicer
 
+**English** | [한국어](README.ko.md)
+
 Type a chord chart, get playable voicings with smooth voice leading, then edit every note in a piano roll and export MIDI.
 
 ![Chord Voicer editor: chord chart, chord lane with voiced notes, piano roll and velocity lane](docs/chord-voicer-ui.png)
