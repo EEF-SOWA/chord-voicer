@@ -1,4 +1,4 @@
-//! Chord Voicer VST3: plays the edited note list as MIDI in sync with the host transport.
+//! CHORDIA VST3: plays the edited note list as MIDI in sync with the host transport.
 //!
 //! The GUI thread owns the editor and publishes a tick-sorted event schedule through a triple
 //! buffer; process() only reads it, so the audio thread never allocates or locks.
@@ -144,9 +144,9 @@ impl Default for ChordVoicer {
 }
 
 impl Plugin for ChordVoicer {
-    const NAME: &'static str = "Chord Voicer";
+    const NAME: &'static str = "CHORDIA";
     const VENDOR: &'static str = "EON Audio";
-    const URL: &'static str = "";
+    const URL: &'static str = "https://github.com/EEF-SOWA/chordia";
     const EMAIL: &'static str = "";
     const VERSION: &'static str = env!("CARGO_PKG_VERSION");
 
@@ -416,7 +416,7 @@ impl NiceEguiApp for VoicerEditor {
                     save_file("MIDI", "mid", &midi::export_smf(&self.editor.project))
                 }
                 Action::Save => save_file(
-                    "Chord Voicer project",
+                    "CHORDIA project",
                     "json",
                     self.editor.project.to_json().as_bytes(),
                 ),
@@ -435,7 +435,7 @@ impl NiceEguiApp for VoicerEditor {
                     }
                 }
                 Action::Open => {
-                    if let Some(p) = open_file("Chord Voicer project", &["json"])
+                    if let Some(p) = open_file("CHORDIA project", &["json"])
                         .and_then(|b| Project::from_json(&String::from_utf8_lossy(&b)).ok())
                     {
                         self.editor.history.push(&self.editor.project);
@@ -471,7 +471,7 @@ impl NiceEguiApp for VoicerEditor {
 fn save_file(name: &str, ext: &str, bytes: &[u8]) {
     if let Some(path) = rfd::FileDialog::new()
         .add_filter(name, &[ext])
-        .set_file_name(format!("chord-voicer.{ext}"))
+        .set_file_name(format!("chordia.{ext}"))
         .save_file()
     {
         let _ = std::fs::write(path, bytes);

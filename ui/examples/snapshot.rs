@@ -1,5 +1,5 @@
 //! Renders the editor to a PNG on the CPU, so screenshots need no window, GPU or display server.
-//! cargo run -p chord_voicer_ui --example snapshot -- docs/chord-voicer-ui.png [width height scale [app|plugin|popup]]
+//! cargo run -p chord_voicer_ui --example snapshot -- docs/chordia-ui.png [width height scale [app|plugin|popup]]
 use std::{collections::HashMap, fs::File, io::BufWriter};
 
 use chord_voicer_core::{PPQ, Project};
@@ -115,7 +115,7 @@ fn demo(mode: &str) -> Editor {
 
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
-    let path = args.first().map_or("docs/chord-voicer-ui.png", |s| s);
+    let path = args.first().map_or("docs/chordia-ui.png", |s| s);
     let num = |i: usize, default: f32| args.get(i).map_or(default, |s| s.parse().expect("number"));
     let (w, h, scale) = (num(1, 1280.0), num(2, 820.0), num(3, 1.0));
     let mode = args.get(4).map_or("app", String::as_str);

@@ -8,12 +8,12 @@ mod song;
 fn main() -> eframe::Result {
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
-            .with_title("Chord Voicer")
+            .with_title("CHORDIA")
             .with_inner_size([1280.0, 820.0]),
         ..Default::default()
     };
     eframe::run_native(
-        "Chord Voicer",
+        "CHORDIA",
         options,
         Box::new(|_cc| Ok(Box::new(app::App::new()))),
     )

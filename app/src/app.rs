@@ -6,7 +6,7 @@ use chord_voicer_ui::{Action, Editor};
 use crate::{audio::Player, files, song};
 
 const MIDI_LABEL: &str = "MIDI";
-const PROJECT_LABEL: &str = "Chord Voicer project";
+const PROJECT_LABEL: &str = "CHORDIA project";
 const AUDIO_LABEL: &str = "Audio";
 const SF2_LABEL: &str = "SoundFont";
 
@@ -169,7 +169,7 @@ impl App {
             }
             Action::ExportMidi => {
                 files::save(
-                    "chord-voicer.mid",
+                    "chordia.mid",
                     MIDI_LABEL,
                     "mid",
                     &midi::export_smf(&self.editor.project),
@@ -198,7 +198,7 @@ impl App {
                     ),
                     None => json,
                 };
-                files::save("chord-voicer.json", PROJECT_LABEL, "json", json.as_bytes());
+                files::save("chordia.json", PROJECT_LABEL, "json", json.as_bytes());
             }
             Action::Open => self.open_project(),
             Action::ImportAudio => {

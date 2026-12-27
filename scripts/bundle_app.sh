@@ -1,11 +1,11 @@
 #!/bin/sh
-# Builds a double-clickable "Chord Voicer.app" (and a zip of it) from the desktop app.
+# Builds a double-clickable "CHORDIA.app" (and a zip of it) from the desktop app.
 set -eu
 cd "$(dirname "$0")/.."
 VERSION=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
 TARGET=${CARGO_TARGET_DIR:-target}
 cargo build --release -p chord_voicer_app --bin chord-voicer
-APP="target/standalone/Chord Voicer.app"
+APP="target/standalone/CHORDIA.app"
 rm -rf "$APP"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
 cp "$TARGET/release/chord-voicer" "$APP/Contents/MacOS/chord-voicer"
@@ -18,8 +18,8 @@ cat > "$APP/Contents/Info.plist" <<EOF
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
-  <key>CFBundleName</key><string>Chord Voicer</string>
-  <key>CFBundleDisplayName</key><string>Chord Voicer</string>
+  <key>CFBundleName</key><string>CHORDIA</string>
+  <key>CFBundleDisplayName</key><string>CHORDIA</string>
   <key>CFBundleIdentifier</key><string>com.eonaudio.chordvoicer</string>
   <key>CFBundleExecutable</key><string>chord-voicer</string>
   <key>CFBundlePackageType</key><string>APPL</string>
@@ -32,5 +32,5 @@ cat > "$APP/Contents/Info.plist" <<EOF
 EOF
 # Ad-hoc signature: Apple Silicon refuses to run unsigned binaries.
 codesign --force --deep --sign - "$APP"
-(cd target/standalone && rm -f "Chord-Voicer-$VERSION-macos.zip" && ditto -c -k --keepParent "Chord Voicer.app" "Chord-Voicer-$VERSION-macos.zip")
+(cd target/standalone && rm -f "CHORDIA-$VERSION-macos.zip" && ditto -c -k --keepParent "CHORDIA.app" "CHORDIA-$VERSION-macos.zip")
 echo "$APP"
