@@ -20,7 +20,7 @@ cat > "$APP/Contents/Info.plist" <<EOF
 <dict>
   <key>CFBundleName</key><string>CHORDIA</string>
   <key>CFBundleDisplayName</key><string>CHORDIA</string>
-  <key>CFBundleIdentifier</key><string>com.eonaudio.chordvoicer</string>
+  <key>CFBundleIdentifier</key><string>audio.eon.chordia</string>
   <key>CFBundleExecutable</key><string>chord-voicer</string>
   <key>CFBundlePackageType</key><string>APPL</string>
   <key>CFBundleShortVersionString</key><string>$VERSION</string>
